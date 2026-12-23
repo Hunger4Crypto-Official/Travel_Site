@@ -66,6 +66,10 @@ const protectedPaths = new Set(['/ready', '/metrics']);
 // fetch, while still forbidding framing, external sources, and form exfiltration.
 const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
+// A service worker runs under the policy of its own script. This one fetches the
+// app shell from this origin, which the API default would block.
+const WORKER_CSP = "default-src 'none'; connect-src 'self'; frame-ancestors 'none'";
+
 // Public static assets that make the web app installable (PWA). Served with a
 // long cache and their correct content types.
 const staticAssets = new Map([
@@ -261,6 +265,7 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
     const body = assets[pathname];
     if (!body) return fail(404, 'This asset is not available on this deployment', { path: pathname });
     res.setHeader('cache-control', 'public, max-age=3600');
+    if (pathname === '/sw.js') res.setHeader('content-security-policy', WORKER_CSP);
     return sendText(res, 200, body, staticAssets.get(pathname), context, logger);
   }
 

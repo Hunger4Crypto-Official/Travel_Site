@@ -197,3 +197,11 @@ test('concierge and holidays share a per-IP limit; invalid requests do not use i
     assert.equal((await fetch(`${base}/v1/holidays?country=PT&year=2026`)).status, 429);
   }, { holidays, enrichmentLimiter });
 });
+
+test('the service worker may fetch from this origin, or it could never install', async () => {
+  const assets = { '/sw.js': '// worker', '/icon.svg': '<svg/>' };
+  await withServer(null, async (base) => {
+    assert.match((await fetch(`${base}/sw.js`)).headers.get('content-security-policy'), /connect-src 'self'/);
+    assert.doesNotMatch((await fetch(`${base}/icon.svg`)).headers.get('content-security-policy'), /connect-src/);
+  }, { assets });
+});

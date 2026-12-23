@@ -197,6 +197,7 @@ test('a forgotten password is reset through the emailed link', async (t) => {
   await page.getByRole('heading', { name: 'Find the honest lowest price' }).waitFor();
   await page.goto(`${page.url().split('#')[0]}#account`);
   await link('Forgot your password?').click();
+  await page.getByRole('heading', { name: 'Reset your password' }).waitFor(); // the sign-in view also has an email field
   await page.getByLabel('Email').fill('ada@example.com');
   await button('Email me a link').click();
   await page.getByText('a link is on its way').waitFor();

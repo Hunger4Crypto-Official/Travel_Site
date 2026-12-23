@@ -41,9 +41,12 @@ export class BookingService {
   // sandbox or the supplier's test environment, labeled as such everywhere it is
   // shown), or null (refused). Real credentials are refused until the adapter can
   // complete a paid booking (productionReady), and production never runs demos.
-  modeFor(type) {
+  // With an offer, also null when that supplier cannot book this one, because it
+  // was found through another source.
+  modeFor(type, offer = null) {
     const adapter = this.adapterFor(type);
     if (!adapter) return null;
+    if (offer && !suppliedBy(adapter, offer)) return null;
     if (adapter.live && adapter.env === 'production') return adapter.productionReady ? 'live' : null;
     return this.production ? null : 'demo';
   }
@@ -68,6 +71,9 @@ export class BookingService {
     // fabricated offers and price tampering (loyalty/fee forgery).
     if (this.offerSecret && !verifyOfferLock(this.offerSecret, offer, { now: this.now })) {
       throw badRequest('This offer could not be verified. Please search again and book from the results.');
+    }
+    if (!suppliedBy(adapter, offer)) {
+      throw badRequest('This offer cannot be booked here. Please book it on the provider site.');
     }
     const passengers = normalizePassengers(input.passengers);
     const contact = normalizeContact(input.contact);
@@ -166,6 +172,11 @@ export class BookingService {
     if (tier && tier.id === 'gold') return 0;
     return round2(numberOr(total, 0) * this.feeRate);
   }
+}
+
+// The sandbox accepts any offer. A supplier can only book what it quoted itself.
+function suppliedBy(adapter, offer) {
+  return !adapter.live || !adapter.canBook || adapter.canBook(offer);
 }
 
 function normalizePassengers(list) {

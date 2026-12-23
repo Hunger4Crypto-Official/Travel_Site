@@ -197,24 +197,17 @@ test('live book posts signed request and reads booking reference/price', async (
   assert.equal(body.clientReference, 'THE-TRAVEL-CLUB');
 });
 
-test('live book falls back to offer id rateKey and offer price when response is sparse', async () => {
-  // response with an empty object -> no booking, no totalNet, no reference
-  const fetchJson = makeFetch({});
-  const offerNoRate = { id: 'HB-999', price: { total: 111, currency: 'GBP' } };
-  const adapter = createBedbankAdapter({
-    apiKey: 'k', secret: 's', env: 'production', fetchJson, now: FIXED_NOW
-  });
+test('live book without a reference in the answer is an error, not a confirmed booking', async () => {
+  const adapter = createBedbankAdapter({ apiKey: 'k', secret: 's', env: 'production', fetchJson: makeFetch({}), now: FIXED_NOW });
+  await assert.rejects(() => adapter.book({ offer: OFFER, passengers: [LEAD], contact: CONTACT }), (err) => err.statusCode === 502);
+});
 
-  const result = await adapter.book({ offer: offerNoRate, passengers: [LEAD], contact: CONTACT });
-
-  assert.equal(result.providerRef, undefined);
-  assert.deepEqual(result.bookedPrice, { total: 111, currency: 'GBP' });
-  assert.equal(result.live, true);
-
-  const { url, options } = fetchJson.calls[0];
-  assert.equal(url, 'https://api.hotelbeds.com/hotel-api/1.0/bookings'); // production base
-  const body = JSON.parse(options.body);
-  assert.equal(body.rooms[0].rateKey, 'HB-999'); // fell back to offer.id
+test('live book uses the offer price when the answer has none, and the production host', async () => {
+  const fetchJson = makeFetch({ booking: { reference: 'BK-0' } });
+  const adapter = createBedbankAdapter({ apiKey: 'k', secret: 's', env: 'production', fetchJson, now: FIXED_NOW });
+  const result = await adapter.book({ offer: OFFER, passengers: [LEAD], contact: CONTACT });
+  assert.deepEqual(result.bookedPrice, { total: 250, currency: 'EUR' });
+  assert.equal(fetchJson.calls[0].url, 'https://api.hotelbeds.com/hotel-api/1.0/bookings');
 });
 
 test('live book uses response currency fallback when totalNet lacks currency', async () => {
@@ -224,13 +217,14 @@ test('live book uses response currency fallback when totalNet lacks currency', a
   assert.deepEqual(result.bookedPrice, { total: 300, currency: 'EUR' }); // currency from offer
 });
 
-test('live book uses offer.id rateKey when details present but rateKey missing', async () => {
-  const fetchJson = makeFetch({ booking: { reference: 'BK-2', totalNet: 10, currency: 'EUR' } });
-  const offer = { id: 'HB-ABC', price: { total: 10, currency: 'EUR' }, details: {} };
+test('an offer without a rate key is refused before anything is sent', async () => {
+  const fetchJson = makeFetch({ booking: { reference: 'BK-2' } });
   const adapter = createBedbankAdapter({ apiKey: 'k', secret: 's', fetchJson, now: FIXED_NOW });
-  await adapter.book({ offer, passengers: [LEAD], contact: CONTACT });
-  const body = JSON.parse(fetchJson.calls[0].options.body);
-  assert.equal(body.rooms[0].rateKey, 'HB-ABC');
+  for (const details of [undefined, {}, { rateKey: null }, { rateKey: '' }]) {
+    assert.equal(adapter.canBook({ ...OFFER, details }), false);
+    await assert.rejects(() => adapter.book({ offer: { ...OFFER, details }, passengers: [LEAD], contact: CONTACT }), (err) => err.statusCode === 400);
+  }
+  assert.equal(fetchJson.calls.length, 0);
 });
 
 test('live book uses default now clock when none injected', async () => {

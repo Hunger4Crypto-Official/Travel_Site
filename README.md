@@ -105,10 +105,13 @@ or ticketing liability directly. Orders are owner-scoped: `GET /v1/orders` lists
   The Globetrotter (gold) tier has the fee waived; other tiers pay a flat percentage.
 - **Not open for real bookings yet.** Neither adapter takes payment or completes a supplier order
   end to end, so real credentials are refused everywhere (`503`) until they do (`productionReady` in
-  each adapter). Travelers book through the provider link on the offer instead.
+  each adapter; `docs/going-live.md` lists what is missing). Travelers book through the provider link on the offer instead.
 - **Demo outside production:** in development the adapters simulate bookings (or use the supplier's
   test environment when test credentials are set). Those orders carry `live: false` and the app labels
   them "DEMO, not a real booking". With `NODE_ENV=production` demo bookings are refused with `503`.
+- **Suppliers book only what they quoted.** With supplier credentials set, a flight needs a Duffel
+  offer and a hotel needs the Hotelbeds rate key, which is signed together with the price. Anything
+  else keeps its provider link.
 - **Each search offer says what booking it would mean:** `offer.booking` is `live`, `demo`, or `null`
   (not bookable here; use `offer.deepLink`). `BOOKING_ENABLED=false` disables `/v1/orders` entirely.
 

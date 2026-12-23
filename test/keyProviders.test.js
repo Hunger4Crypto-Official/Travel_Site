@@ -30,6 +30,18 @@ test('HotelbedsProvider signs requests and maps availability', async () => {
   assert.equal(body.occupancies[0].adults, 2);
 });
 
+test('HotelbedsProvider attaches the rate key of the advertised price, and only when it is bookable as is', async () => {
+  const hotel = (code, rates) => ({ code, name: 'H', minRate: '100.00', rooms: [{ rates: [{ rateKey: 'dear', rateType: 'BOOKABLE', net: '180.00' }] }, { rates }] });
+  const fetchImpl = stubFetch(jsonResponse({ hotels: { hotels: [
+    hotel(1, [{ rateKey: 'cheap', rateType: 'BOOKABLE', net: '100.00' }]),
+    hotel(2, [{ rateKey: 'stale', rateType: 'RECHECK', net: '100.00' }]),
+    { code: 3, name: 'H', minRate: '100.00' }
+  ] } }));
+  const provider = new HotelbedsProvider({ apiKey: 'K', secret: 'S', fetchImpl, now: () => 0 });
+  const offers = await provider.search('hotels', { cityCode: 'PMI', checkin: '2026-07-01', checkout: '2026-07-05' });
+  assert.deepEqual(offers.map((offer) => offer.details.rateKey), ['cheap', null, null]);
+});
+
 test('HotelbedsProvider returns [] without a valid city code and is unconfigured-safe', async () => {
   const fetchImpl = stubFetch(jsonResponse({}));
   const provider = new HotelbedsProvider({ apiKey: 'KEY', secret: 'SECRET', fetchImpl });

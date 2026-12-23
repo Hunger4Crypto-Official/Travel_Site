@@ -10,9 +10,9 @@
 //
 // Hotelbeds APItude is a two-step flow: you first check a cached rate
 // (CheckRate) to obtain a fresh `rateKey`, then confirm the booking by POSTing
-// to the Booking endpoint with that rateKey plus holder and pax details. Here
-// we assume the caller already holds a valid `rateKey` on the offer (or we
-// fall back to the offer id) and perform the confirming POST directly.
+// to the Booking endpoint with that rateKey plus holder and pax details. The
+// Hotelbeds search attaches `details.rateKey` only for rates that are bookable as
+// they are; an offer without one is refused, never booked by hotel code.
 //
 //   POST https://api.hotelbeds.com/hotel-api/1.0/bookings          (production)
 //   POST https://api.test.hotelbeds.com/hotel-api/1.0/bookings     (test)
@@ -67,6 +67,11 @@ export function createBedbankAdapter({
     };
   }
 
+  function canBook(offer) {
+    const rateKey = offer?.details?.rateKey;
+    return typeof rateKey === 'string' && rateKey !== '';
+  }
+
   async function book({ offer, passengers, contact } = {}) {
     if (!offer || typeof offer !== 'object' || typeof offer.id !== 'string' ||
         !offer.price || typeof offer.price !== 'object') {
@@ -98,10 +103,11 @@ export function createBedbankAdapter({
       };
     }
 
+    if (!canBook(offer)) throw clientError('This hotel rate cannot be booked here. Please book it on the provider site.');
     const body = {
       holder: { name: lead.givenName, surname: lead.familyName },
       rooms: [{
-        rateKey: offer.details?.rateKey ?? offer.id,
+        rateKey: offer.details.rateKey,
         paxes: [{ roomId: 1, type: 'AD', name: lead.givenName, surname: lead.familyName }]
       }],
       clientReference: 'THE-TRAVEL-CLUB'
@@ -123,6 +129,8 @@ export function createBedbankAdapter({
 
     const booking = response?.booking ?? {};
     const reference = booking.reference;
+    // Without a reference there is nothing to show, cancel, or look up.
+    if (!reference) throw clientError('The hotel did not confirm this booking. Please check before trying again.', 502);
     const bookedPrice = booking.totalNet != null
       ? { total: booking.totalNet, currency: booking.currency ?? offer.price.currency }
       : { total: offer.price.total, currency: offer.price.currency };
@@ -175,8 +183,10 @@ export function createBedbankAdapter({
     supports: 'hotels',
     live,
     env,
-    // Not yet: no customer payment is taken and offers carry no confirmed rateKey.
+    // Not yet: no customer payment is taken, and only the lead guest is sent. The
+    // full list is in docs/going-live.md.
     productionReady: false,
+    canBook,
     book,
     cancel
   };

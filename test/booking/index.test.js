@@ -30,7 +30,7 @@ test('the injected fetch is used once credentials are set, with an object body s
   };
   const svc = createBookingService({ ...baseConfig, duffelToken: 'live-token' }, { fetchJson: fakeFetch });
   const order = await svc.createOrder(
-    { type: 'flights', offer: { type: 'flights', id: 'duf_1', price: { total: 300, currency: 'USD' } }, passengers: [{ givenName: 'Ada', familyName: 'Lovelace' }], contact: { email: 'ada@example.com' } },
+    { type: 'flights', offer: { type: 'flights', id: 'off_1', price: { total: 300, currency: 'USD' } }, passengers: [{ givenName: 'Ada', familyName: 'Lovelace' }], contact: { email: 'ada@example.com' } },
     { principal: 'user:1' }
   );
   assert.equal(order.confirmation, 'REF9');
@@ -52,4 +52,18 @@ test('production refuses sandbox and supplier test bookings', () => {
     assert.equal(service.modeFor('flights'), null);
     assert.equal(service.modeFor('hotels'), null);
   }
+});
+
+test('with supplier credentials, only offers that supplier quoted can be booked here', async () => {
+  const service = createBookingService({ ...baseConfig, duffelToken: 'duffel_test_abc', hotelbedsApiKey: 'k', hotelbedsSecret: 's' }, { fetchJson: async () => { throw new Error('not expected'); } });
+  assert.equal(service.modeFor('flights', { id: 'off_1' }), 'demo');
+  assert.equal(service.modeFor('flights', { id: 'skyscanner-1' }), null);
+  assert.equal(service.modeFor('hotels', { id: 'hotelbeds-1', details: { rateKey: 'R' } }), 'demo');
+  assert.equal(service.modeFor('hotels', { id: 'bookingcom-1', details: {} }), null);
+  await assert.rejects(
+    () => service.createOrder({ type: 'hotels', offer: { id: 'bookingcom-1', price: { total: 1, currency: 'USD' } }, passengers: [{ givenName: 'A', familyName: 'B' }], contact: { email: 'a@b.com' } }),
+    (err) => err.statusCode === 400 && /provider site/.test(err.message)
+  );
+  assert.equal(service.store.count(), 0);
+  assert.equal(createBookingService(baseConfig).modeFor('hotels', { id: 'demo-1' }), 'demo', 'the sandbox takes any offer');
 });

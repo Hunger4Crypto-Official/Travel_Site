@@ -14,7 +14,8 @@
 //      (POST /air/orders) of type 'instant' with the mapped passengers and a
 //      balance payment for the offer total.
 // This adapter handles step 2 only: `offer.id` MUST be a live Duffel offer id
-// obtained from a fresh search. Cancellation likewise is really a two-step
+// obtained from a fresh search, and none of our search providers returns one
+// yet (see docs/going-live.md). Cancellation likewise is really a two-step
 // flow (create a pending cancellation, then confirm it via
 // POST /air/order_cancellations/{id}/actions/confirm); the confirm step is
 // omitted here for brevity and documented on the cancel path below.
@@ -62,6 +63,12 @@ export function createDuffelAdapter({ token = null, env = 'test', fetchJson = nu
   // whatever DUFFEL_ENV says.
   if (live && token.startsWith('duffel_live_')) env = 'production';
 
+  // Only Duffel's own offers can be booked with Duffel. Fares found through other
+  // sources have ids it does not know.
+  function canBook(offer) {
+    return typeof offer?.id === 'string' && offer.id.startsWith('off_');
+  }
+
   async function book({ offer, passengers, contact, idempotencyKey = null } = {}) {
     // --- Validation (client-safe 400s, no em dashes) -------------------------
     if (!offer || typeof offer !== 'object' || typeof offer.id !== 'string' || !offer.price || typeof offer.price !== 'object') {
@@ -88,6 +95,7 @@ export function createDuffelAdapter({ token = null, env = 'test', fetchJson = nu
     }
 
     // --- Live: create the order with the pre-selected live offer id ----------
+    if (!canBook(offer)) throw badRequest('This fare cannot be booked here. Please book it on the provider site.');
     const body = {
       data: {
         type: 'instant',
@@ -116,6 +124,8 @@ export function createDuffelAdapter({ token = null, env = 'test', fetchJson = nu
     }
 
     const data = response?.data ?? {};
+    // Without an order id there is nothing to show, cancel, or look up.
+    if (!data.id) throw upstreamFailure('The airline did not confirm this booking. Please check before trying again.');
     return {
       providerRef: data.id,
       confirmation: data.booking_reference,
@@ -169,11 +179,13 @@ export function createDuffelAdapter({ token = null, env = 'test', fetchJson = nu
     name: 'duffel',
     supports: 'flights',
     live,
-    // Not yet: no customer payment is taken, passenger details Duffel requires are
-    // not collected, and a cancellation is requested but never confirmed.
+    // Not yet: no customer payment is taken, no search returns Duffel offers, and
+    // the passenger details Duffel requires are not collected. The full list is in
+    // docs/going-live.md.
     productionReady: false,
     env,
     now,
+    canBook,
     book,
     cancel
   };

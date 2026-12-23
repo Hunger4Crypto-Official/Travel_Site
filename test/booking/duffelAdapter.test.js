@@ -184,15 +184,28 @@ test('live book posts to Duffel and maps the order response', async () => {
 });
 
 test('live book falls back to the offer price when the order omits totals', async () => {
-  const fetchJson = async () => null; // response has no data at all
+  const fetchJson = async () => ({ data: { id: 'ord_1' } });
   const adapter = createDuffelAdapter({ token: 'live_tok', fetchJson });
   const offer = sampleOffer();
   const result = await adapter.book({ offer, passengers: validPassengers, contact: validContact });
 
-  assert.equal(result.providerRef, undefined);
+  assert.equal(result.providerRef, 'ord_1');
   assert.equal(result.confirmation, undefined);
   assert.deepEqual(result.bookedPrice, { total: offer.price.total, currency: offer.price.currency });
   assert.equal(result.live, true);
+});
+
+test('live book without an order id in the answer is an error, not a confirmed booking', async () => {
+  const adapter = createDuffelAdapter({ token: 'live_tok', fetchJson: async () => null });
+  await assert.rejects(() => adapter.book({ offer: sampleOffer(), passengers: validPassengers, contact: validContact }), (err) => err.statusCode === 502);
+});
+
+test('a fare from another source is refused before anything is sent', async () => {
+  let called = false;
+  const adapter = createDuffelAdapter({ token: 'live_tok', fetchJson: async () => { called = true; } });
+  assert.equal(adapter.canBook(sampleOffer()), true);
+  await assert.rejects(() => adapter.book({ offer: sampleOffer({ id: 'skyscanner-1' }), passengers: validPassengers, contact: validContact }), (err) => err.statusCode === 400);
+  assert.equal(called, false);
 });
 
 test('live book wraps upstream failures into a 502 without leaking the cause', async () => {

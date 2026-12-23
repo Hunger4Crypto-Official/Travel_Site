@@ -524,7 +524,7 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
     // (simulated), or null (not bookable here; use offer.deepLink when present).
     for (const offer of Array.isArray(data.offers) ? data.offers : []) {
       if (offerSecret) offer.lock = lockOffer(offerSecret, offer);
-      offer.booking = bookingService ? bookingService.modeFor(offer.type) : null;
+      offer.booking = bookingService ? bookingService.modeFor(offer.type, offer) : null;
     }
     return ok(200, data, { principal });
   } catch (err) {

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { writeJsonlAtomic } from './jsonlFile.js';
 
 const DEFAULT_MAX_ENTRIES = 1000;
+const DEFAULT_MAX_PER_OWNER = 25;
 const VALID_TYPES = new Set(['flights', 'hotels', 'cars']);
 
 // Persistent, owner-scoped store of "watches". A watch is a saved search;
@@ -11,9 +12,10 @@ const VALID_TYPES = new Set(['flights', 'hotels', 'cars']);
 // persistence. Persistence is best-effort: a failing write records
 // this.lastPersistError but never breaks the in-memory mutation.
 export class AlertStore {
-  constructor({ filePath = null, maxEntries = DEFAULT_MAX_ENTRIES, now = () => Date.now(), idFactory = randomUUID } = {}) {
+  constructor({ filePath = null, maxEntries = DEFAULT_MAX_ENTRIES, maxPerOwner = DEFAULT_MAX_PER_OWNER, now = () => Date.now(), idFactory = randomUUID } = {}) {
     this.filePath = filePath;
     this.maxEntries = maxEntries;
+    this.maxPerOwner = maxPerOwner;
     this.now = now;
     this.idFactory = idFactory;
     this.watches = new Map();
@@ -37,31 +39,41 @@ export class AlertStore {
       if (!line.trim()) continue;
       try {
         const watch = JSON.parse(line);
-        if (watch && typeof watch.id === 'string') loaded.push(watch);
+        // Watches saved without an account, by an earlier version, have no owner
+        // who could see or delete them.
+        if (watch && typeof watch.id === 'string' && watch.owner !== 'anonymous') loaded.push(watch);
       } catch {
         // A corrupt line loses one watch, never the whole store.
       }
     }
     loaded.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-    const kept = loaded.length > this.maxEntries ? loaded.slice(-this.maxEntries) : loaded;
-    for (const watch of kept) this.watches.set(watch.id, watch);
+    for (const watch of loaded) this.watches.set(watch.id, watch);
   }
 
   create(input = {}) {
     const type = input.type;
     if (!VALID_TYPES.has(type)) {
-      throw badRequest(`type must be one of flights, hotels, cars (got ${JSON.stringify(type)})`);
+      throw httpError(400, `type must be one of flights, hotels, cars (got ${JSON.stringify(type)})`);
     }
     let threshold = null;
     if (input.threshold !== undefined && input.threshold !== null) {
       if (!Number.isFinite(input.threshold) || input.threshold < 0) {
-        throw badRequest('threshold must be a finite non-negative number');
+        throw httpError(400, 'threshold must be a finite non-negative number');
       }
       threshold = input.threshold;
     }
+    const owner = typeof input.owner === 'string' ? input.owner : 'anonymous';
+    // A full store turns new watches away. It never removes one to make room,
+    // because that one belongs to somebody else.
+    if (this.list(owner).length >= this.maxPerOwner) {
+      throw httpError(409, `You can keep up to ${this.maxPerOwner} watches. Remove one to add another.`);
+    }
+    if (this.watches.size >= this.maxEntries) {
+      throw Object.assign(httpError(503, 'No more watches can be saved right now. Please try again later.'), { expose: true });
+    }
     const watch = {
       id: this.idFactory(),
-      owner: typeof input.owner === 'string' ? input.owner : 'anonymous',
+      owner,
       type,
       query: input.query && typeof input.query === 'object' ? input.query : {},
       key: typeof input.key === 'string' ? input.key : null,
@@ -76,21 +88,8 @@ export class AlertStore {
       lastCheckedAt: null
     };
     this.watches.set(watch.id, watch);
-    if (this.watches.size > this.maxEntries) this.evictOldest();
     this.persist();
     return watch;
-  }
-
-  evictOldest() {
-    let oldestId = null;
-    let oldestAt = Infinity;
-    for (const watch of this.watches.values()) {
-      if (watch.createdAt < oldestAt) {
-        oldestAt = watch.createdAt;
-        oldestId = watch.id;
-      }
-    }
-    this.watches.delete(oldestId);
   }
 
   get(id) {
@@ -138,8 +137,8 @@ export class AlertStore {
   }
 }
 
-function badRequest(message) {
+function httpError(statusCode, message) {
   const err = new Error(message);
-  err.statusCode = 400;
+  err.statusCode = statusCode;
   return err;
 }

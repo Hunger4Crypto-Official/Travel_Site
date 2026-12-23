@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer, request as httpRequest } from 'node:http';
 import { once } from 'node:events';
 import { brand } from '../src/config/brand.js';
+import { KeyedRateLimiter } from '../src/utils/rateLimit.js';
 import { handleRequest, clientIp, wantsHtml, originAllowed } from '../src/routes/router.js';
 
 const logger = { info() {}, warn() {}, error() {}, debug() {} };
@@ -222,18 +223,51 @@ test('/v1/flights/calendar proxies flexibleSearch with the flex parameter', asyn
   });
 });
 
+// Alerts need an owner, so these tests call with an API key.
+const keyConfig = { allowedOrigins: ['*'], requireApiKey: true, apiKeys: ['client-key'] };
+const apiKey = { 'x-api-key': 'client-key' };
+
+test('signed-out callers cannot list, create, or delete alerts', async () => {
+  const touched = [];
+  const engine = fakeEngine({ createAlert: () => touched.push('create'), listAlerts: () => touched.push('list'), deleteAlert: () => touched.push('delete') });
+  await withServer(openConfig, engine, async (base) => {
+    assert.equal((await fetch(`${base}/v1/alerts`)).status, 401);
+    assert.equal((await fetch(`${base}/v1/alerts`, { method: 'POST', body: '{"type":"flights"}' })).status, 401);
+    assert.equal((await fetch(`${base}/v1/alerts?id=a1`, { method: 'DELETE' })).status, 401);
+  });
+  assert.deepEqual(touched, []);
+});
+
+test('alert requests are rate-limited per caller', async () => {
+  const writeLimiter = new KeyedRateLimiter({ capacity: 1, refillPerMinute: 1 });
+  const server = createServer((req, res) => handleRequest(req, res, { engine: fakeEngine(), brand, logger, config: keyConfig, writeLimiter }));
+  server.listen(0);
+  await once(server, 'listening');
+  const url = `http://127.0.0.1:${server.address().port}/v1/alerts`;
+  try {
+    assert.equal((await fetch(url, { headers: apiKey })).status, 200);
+    const second = await fetch(url, { headers: apiKey });
+    assert.equal(second.status, 429);
+    assert.ok(second.headers.get('retry-after'));
+  } finally {
+    server.close();
+    await once(server, 'close');
+  }
+});
+
 test('POST /v1/alerts parses the JSON body and creates an alert (201)', async () => {
   const seen = [];
   const engine = fakeEngine({ createAlert: (type, body, ctx) => { seen.push([type, body.threshold, ctx.principal]); return { id: 'a1', type, threshold: body.threshold }; } });
-  await withServer(openConfig, engine, async (base) => {
+  await withServer(keyConfig, engine, async (base) => {
     const res = await fetch(`${base}/v1/alerts`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
+      method: 'POST', headers: { 'content-type': 'application/json', ...apiKey },
       body: JSON.stringify({ type: 'flights', from: 'LAX', to: 'JFK', date: '2027-05-01', threshold: 250 })
     });
     const body = await res.json();
     assert.equal(res.status, 201);
     assert.equal(body.data.id, 'a1');
-    assert.deepEqual(seen[0], ['flights', 250, 'anonymous']);
+    assert.deepEqual(seen[0].slice(0, 2), ['flights', 250]);
+    assert.match(seen[0][2], /^api-key:/);
   });
 });
 
@@ -243,11 +277,11 @@ test('GET /v1/alerts lists and DELETE /v1/alerts?id= removes', async () => {
     listAlerts: () => ({ alerts: [{ id: 'a1' }], count: 1 }),
     deleteAlert: (id) => { removed.push(id); return { deleted: true, id }; }
   });
-  await withServer(openConfig, engine, async (base) => {
-    const list = await (await fetch(`${base}/v1/alerts`)).json();
+  await withServer(keyConfig, engine, async (base) => {
+    const list = await (await fetch(`${base}/v1/alerts`, { headers: apiKey })).json();
     assert.equal(list.data.count, 1);
 
-    const del = await fetch(`${base}/v1/alerts?id=a1`, { method: 'DELETE' });
+    const del = await fetch(`${base}/v1/alerts?id=a1`, { method: 'DELETE', headers: apiKey });
     assert.equal(del.status, 200);
     assert.equal((await del.json()).data.deleted, true);
     assert.deepEqual(removed, ['a1']);
@@ -255,8 +289,8 @@ test('GET /v1/alerts lists and DELETE /v1/alerts?id= removes', async () => {
 });
 
 test('POST /v1/alerts rejects a malformed JSON body with 400', async () => {
-  await withServer(openConfig, fakeEngine(), async (base) => {
-    const res = await fetch(`${base}/v1/alerts`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'not json' });
+  await withServer(keyConfig, fakeEngine(), async (base) => {
+    const res = await fetch(`${base}/v1/alerts`, { method: 'POST', headers: { 'content-type': 'application/json', ...apiKey }, body: 'not json' });
     assert.equal(res.status, 400);
     assert.match((await res.json()).error.message, /valid JSON/);
   });

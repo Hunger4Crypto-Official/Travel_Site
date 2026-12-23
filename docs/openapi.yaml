@@ -277,9 +277,10 @@ paths:
         '502': { description: The destination lookup itself was unavailable. }
   /v1/alerts:
     get:
-      summary: List the caller's price alerts / saved searches (owner-scoped by API key).
+      summary: List the caller's price alerts / saved searches (owner-scoped by session or API key).
       responses:
         '200': { description: The caller's watches. }
+        '401': { description: Not signed in. }
     post:
       summary: Create a price alert / saved search. A watch with a threshold notifies when the cheapest total drops to it.
       requestBody:
@@ -303,7 +304,11 @@ paths:
       responses:
         '201': { description: The created watch (the notify URL is never returned; only notifyConfigured). }
         '400': { description: Invalid body or query. }
+        '401': { description: Not signed in. }
         '404': { description: Alerts are disabled. }
+        '409': { description: The caller already has the maximum number of watches. }
+        '429': { description: Too many requests. }
+        '503': { description: The deployment is not accepting more watches. }
     delete:
       summary: Delete one of the caller's alerts by id.
       parameters:

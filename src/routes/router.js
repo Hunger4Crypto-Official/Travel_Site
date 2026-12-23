@@ -447,6 +447,10 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
 
     // Price alerts / saved searches (owner-scoped by principal).
     if (pathname === '/v1/alerts') {
+      // Every watch needs an owner of its own: signed-out callers would share one,
+      // and could then read and delete each other's.
+      if (principal === 'anonymous') return fail(401, 'Sign in to save and manage price alerts');
+      if (throttled(writeLimiter, principal)) return;
       if (req.method === 'POST') {
         const body = await readJsonBody(req);
         return ok(201, engine.createAlert(body.type, body, { principal }), { principal });

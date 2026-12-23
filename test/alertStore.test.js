@@ -108,16 +108,23 @@ test('update shallow-merges into an existing watch and returns null when missing
   assert.equal(store.update('missing'), null); // zero-patch default path
 });
 
-test('maxEntries evicts the oldest by createdAt', () => {
-  let clock = 100;
-  const store = new AlertStore({ maxEntries: 2, now: () => (clock += 1), idFactory: counterId() });
-  const first = store.create({ type: 'flights' });
-  const second = store.create({ type: 'hotels' });
-  const third = store.create({ type: 'cars' });
-  assert.equal(store.get(first.id), null); // oldest evicted
-  assert.ok(store.get(second.id));
-  assert.ok(store.get(third.id));
+test('a full store refuses new watches and keeps every saved one', () => {
+  const store = new AlertStore({ maxEntries: 2, idFactory: counterId() });
+  const first = store.create({ type: 'flights', owner: 'a' });
+  store.create({ type: 'hotels', owner: 'b' });
+  assert.throws(() => store.create({ type: 'cars', owner: 'c' }), (err) => err.statusCode === 503 && err.expose === true);
+  assert.ok(store.get(first.id));
   assert.equal(store.watches.size, 2);
+  store.remove(first.id, 'a');
+  assert.ok(store.create({ type: 'cars', owner: 'c' }));
+});
+
+test('one owner cannot take more than their share', () => {
+  const store = new AlertStore({ maxPerOwner: 2, idFactory: counterId() });
+  store.create({ type: 'flights', owner: 'a' });
+  store.create({ type: 'flights', owner: 'a' });
+  assert.throws(() => store.create({ type: 'flights', owner: 'a' }), (err) => err.statusCode === 409);
+  assert.ok(store.create({ type: 'flights', owner: 'b' }));
 });
 
 test('activeWatches returns every watch that is not explicitly inactive, across owners', () => {
@@ -144,17 +151,17 @@ test('persists to JSONL and reloads across owners', () => {
   assert.equal(reloaded.list('b').length, 1);
 });
 
-test('reload skips malformed and id-less lines, and trims to maxEntries by createdAt', () => {
+test('reload skips malformed, id-less, and ownerless lines, and keeps every watch even over the limit', () => {
   const dir = mkdtempSync(join(tmpdir(), 'alert-store-'));
   const file = join(dir, 'watches.jsonl');
   const good = [1, 2, 3].map((createdAt) => JSON.stringify({ id: `w${createdAt}`, owner: 'a', type: 'cars', createdAt, active: true }));
   // Two stampless rows so the sort comparator exercises the createdAt fallback on both sides.
   const noStamp = ['w0a', 'w0b'].map((id) => JSON.stringify({ id, owner: 'a', type: 'cars', active: true }));
-  writeFileSync(file, `${good.join('\n')}\n${noStamp.join('\n')}\nnot json\n{"noId":true}\nnull\n\n`);
+  writeFileSync(file, `${good.join('\n')}\n${noStamp.join('\n')}\nnot json\n{"id":"old","owner":"anonymous","type":"cars"}\n{"noId":true}\nnull\n\n`);
 
   const store = new AlertStore({ filePath: file, maxEntries: 2, now: () => 1, idFactory: counterId() });
-  assert.deepEqual(store.list('a').map((w) => w.id), ['w3', 'w2']); // newest two kept, most-recent-first
-  assert.equal(store.watches.size, 2);
+  assert.deepEqual(store.list('a').map((w) => w.id).sort(), ['w0a', 'w0b', 'w1', 'w2', 'w3']);
+  assert.throws(() => store.create({ type: 'cars', owner: 'b' }), (err) => err.statusCode === 503);
 });
 
 test('a missing file is a no-op and an absent filePath skips persistence', () => {

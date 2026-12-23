@@ -51,7 +51,7 @@ const priceHistory = config.priceHistoryEnabled
   ? new PriceHistoryStore({ filePath: config.priceHistoryFile, maxEntries: config.priceHistoryMaxEntries })
   : null;
 const alertStore = config.alertsEnabled
-  ? new AlertStore({ filePath: config.alertsFile, maxEntries: config.alertsMaxEntries })
+  ? new AlertStore({ filePath: config.alertsFile, maxEntries: config.alertsMaxEntries, maxPerOwner: config.alertsMaxPerOwner })
   : null;
 const notifier = createNotifier({ enabled: config.alertsWebhooksEnabled, logger });
 

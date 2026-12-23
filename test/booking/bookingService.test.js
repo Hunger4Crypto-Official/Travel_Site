@@ -120,7 +120,7 @@ test('optional fields fall back: minimal offer + minimal booking result + no tie
   assert.equal(order.offer.title, null);
   assert.equal(order.offer.deepLink, null);
   assert.equal(order.offer.details, null);
-  assert.equal(service.listOrders({}).count, 0); // anonymous owner fallback
+  assert.equal((await service.listOrders({})).count, 0); // anonymous owner fallback
 });
 
 test('cancel tolerates a loaded order with no history and an adapter refund of none', async () => {
@@ -150,11 +150,11 @@ test('a failed booking persists an auditable failed order and rethrows', async (
 test('getOrder and listOrders are owner-scoped', async () => {
   const { service } = makeService([fakeAdapter()]);
   const mine = await service.createOrder({ type: 'flights', offer: offer(), passengers: goodPax, contact: goodContact }, { principal: 'user:1', tier: 'free' });
-  assert.equal(service.getOrder(mine.id, { principal: 'user:1' }).id, mine.id);
-  assert.throws(() => service.getOrder(mine.id, { principal: 'user:2' }), (e) => e.statusCode === 404);
-  assert.throws(() => service.getOrder('ghost', { principal: 'user:1' }), (e) => e.statusCode === 404);
-  assert.equal(service.listOrders({ principal: 'user:1' }).count, 1);
-  assert.equal(service.listOrders({ principal: 'user:2' }).count, 0);
+  assert.equal((await service.getOrder(mine.id, { principal: 'user:1' })).id, mine.id);
+  await assert.rejects(() => service.getOrder(mine.id, { principal: 'user:2' }), (e) => e.statusCode === 404);
+  await assert.rejects(() => service.getOrder('ghost', { principal: 'user:1' }), (e) => e.statusCode === 404);
+  assert.equal((await service.listOrders({ principal: 'user:1' })).count, 1);
+  assert.equal((await service.listOrders({ principal: 'user:2' })).count, 0);
 });
 
 test('cancelOrder cancels once, is idempotent, and stays owner-scoped', async () => {

@@ -18,7 +18,12 @@ services:
       NODE_ENV: production
       PORT: 3000
       # Connection strings point at the sibling services on the compose network.
-      DATABASE_URL: ${DATABASE_URL:-postgres://travel:travel@postgres:5432/travel}
+      # Members, orders, and points are stored here; migrations run at startup.
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-travel}:${POSTGRES_PASSWORD:-travel}@postgres:5432/${POSTGRES_DB:-travel}}
+      # The rest of what must survive a restart is kept on the app-data volume.
+      ALERTS_FILE: /app/data/alerts.jsonl
+      PRICE_HISTORY_FILE: /app/data/price-history.jsonl
+      AUDIT_LOG_FILE: /app/data/audit.jsonl
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       # Secrets - set stable values in production (do not rely on defaults).
       SESSION_SECRET: ${SESSION_SECRET}
@@ -35,6 +40,8 @@ services:
       # CORS and trusted-proxy configuration.
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
       TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
+    volumes:
+      - app-data:/app/data
     depends_on:
       postgres:
         condition: service_healthy
@@ -77,4 +84,5 @@ services:
       start_period: 5s
 
 volumes:
+  app-data:
   postgres-data:

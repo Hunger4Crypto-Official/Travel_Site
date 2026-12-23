@@ -13,6 +13,9 @@ function goodConfig(overrides = {}) {
     stripeWebhookSecret: 'whsec_example',
     allowedOrigins: ['https://example.com'],
     alertsWebhooksEnabled: false,
+    bookingEnabled: true,
+    loyaltyEnabled: true,
+    databaseUrl: 'postgres://travel@db/travel',
     ...overrides
   };
 }
@@ -89,6 +92,16 @@ test('alerts webhooks enabled triggers hard requirement', () => {
   const result = productionReadiness(goodConfig({ alertsWebhooksEnabled: true }));
   assert.equal(result.ok, false);
   assert.ok(result.issues.includes('ALERTS_WEBHOOKS_ENABLED in production requires an egress-restricted network (verify before enabling)'));
+});
+
+test('production needs storage that survives a restart', () => {
+  const none = productionReadiness(goodConfig({ databaseUrl: null }));
+  assert.deepEqual(none.issues, ['DATABASE_URL must be set in production (or, for a single instance, ACCOUNTS_FILE, ORDERS_FILE, LOYALTY_FILE)']);
+  // Only what is still missing is named, and a disabled feature needs nothing.
+  const partial = productionReadiness(goodConfig({ databaseUrl: null, accountsFile: 'a', loyaltyFile: 'l' }));
+  assert.match(partial.issues[0], /for a single instance, ORDERS_FILE\)/);
+  assert.equal(productionReadiness(goodConfig({ databaseUrl: null, accountsFile: 'a', loyaltyFile: 'l', ordersFile: 'o' })).ok, true);
+  assert.equal(productionReadiness(goodConfig({ databaseUrl: null, accountsEnabled: false, bookingEnabled: false })).ok, true);
 });
 
 test('assertProductionReady throws on bad config', () => {

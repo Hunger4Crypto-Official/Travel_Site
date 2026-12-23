@@ -131,10 +131,10 @@ A subsequent production-readiness pass then hardened the operational surface:
   (`ALERTS_SWEEP_LEADER`) so a horizontally-scaled deployment does not fire duplicate notifications.
 - **Prometheus metrics.** `GET /metrics` content-negotiates a Prometheus text exposition
   (`Accept: text/plain` or `?format=prometheus`) alongside the JSON snapshot.
-- **Durable transactional storage.** A Postgres-backed store for accounts/orders/loyalty ships in
-  `src/data/postgresStores.js` (transactions, unique-violation handling, migrations). Adopting it as
-  the live backend is a documented next step that makes the service store-calls async; the in-memory
-  + JSONL stores remain the default for dev and single-node deployments.
+- **Durable transactional storage.** With `DATABASE_URL` set, accounts, orders, and loyalty are
+  stored in Postgres; a balance change and its ledger entry, or an order and the points it earns,
+  commit together. Production refuses to start without durable storage. In-memory storage is for
+  development, and JSONL files suit a single instance.
 
 ## 8. Honest failures
 

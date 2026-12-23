@@ -16,13 +16,13 @@ import { CurrencyConverter } from './src/utils/currency.js';
 import { PriceHistoryStore } from './src/utils/priceHistory.js';
 import { AlertStore } from './src/utils/alertStore.js';
 import { createNotifier } from './src/utils/notifier.js';
-import { AccountStore } from './src/accounts/accountStore.js';
 import { AccountService } from './src/accounts/accountService.js';
 import { createSessionManager } from './src/accounts/sessions.js';
 import { createBookingService } from './src/booking/index.js';
 import { createBillingService } from './src/billing/index.js';
 import { createLoyaltyService } from './src/loyalty/index.js';
 import { createAssistantService } from './src/assistant/index.js';
+import { createStorage } from './src/data/storage.js';
 import { assertProductionReady } from './src/config/validate.js';
 import { IdempotencyStore } from './src/utils/idempotencyStore.js';
 import { AuditLog } from './src/observability/auditLog.js';
@@ -56,14 +56,27 @@ const alertStore = config.alertsEnabled
   : null;
 const notifier = createNotifier({ enabled: config.alertsWebhooksEnabled, logger });
 
+// Members, orders, and points: Postgres when DATABASE_URL is set. A database
+// that cannot be reached or migrated stops the start, for the same reason.
+let storage;
+try {
+  storage = await createStorage(config, { logger });
+} catch (err) {
+  logger.error('Startup blocked', { error: err.message });
+  process.exit(1);
+}
+logger.info('Storage ready', { storage: storage.kind });
+if (storage.kind === 'memory') {
+  logger.warn('Members, orders, and points are in memory only and are lost on restart; set DATABASE_URL to keep them');
+}
+
 let accountService = null;
-let accountStore = null;
-if (config.accountsEnabled) {
+const accountStore = config.accountsEnabled ? storage.accounts : null;
+if (accountStore) {
   const sessionSecret = config.sessionSecret || randomBytes(32).toString('hex');
   if (!config.sessionSecret) {
     logger.warn('SESSION_SECRET is not set; using an ephemeral secret (sessions reset on restart)');
   }
-  accountStore = new AccountStore({ filePath: config.accountsFile, maxEntries: config.accountsMaxEntries });
   const sessions = createSessionManager({ secret: sessionSecret, ttlMs: config.sessionTtlMs });
   accountService = new AccountService({ store: accountStore, sessions });
 }
@@ -72,7 +85,7 @@ if (config.accountsEnabled) {
 // the member's tier directly.
 const billingService = createBillingService(config, accountStore);
 // Loyalty shares the account store for member balances; booking awards points.
-const loyaltyService = createLoyaltyService(config, accountStore);
+const loyaltyService = createLoyaltyService(config, accountStore, storage);
 // Natural-language search assistant (local Ollama). Opt-in, off by default.
 const assistantService = createAssistantService(config);
 
@@ -106,7 +119,7 @@ const assets = {
 // fabricate an offer at booking time. A stable value across restarts keeps
 // in-flight offers bookable; falls back to an ephemeral secret in dev.
 const offerSecret = config.offerSigningSecret || randomBytes(32).toString('hex');
-const bookingService = createBookingService(config, { loyalty: loyaltyService, offerSecret });
+const bookingService = createBookingService(config, { loyalty: loyaltyService, offerSecret, store: storage.orders, transaction: storage.transaction });
 
 // Per-client rate limiting for the sensitive routes the engine limiter does not
 // cover: auth (per IP, strict) and the write/AI routes (per principal or IP).
@@ -127,7 +140,7 @@ const places = createPlaces({ fetchJson, enabled: config.conciergeEnabled, timeo
 const guides = createGuides({ fetchJson, enabled: config.conciergeEnabled, timeoutMs: config.providerTimeoutMs });
 const concierge = createConcierge({ weather, places, guides, holidays });
 
-const server = createServer((req, res) => handleRequest(req, res, { engine, brand, logger, config, openapiSpec, pages, assets, accountService, bookingService, billingService, loyaltyService, assistantService, authLimiter, writeLimiter, offerSecret, idempotencyStore, auditLog, holidays, concierge }));
+const server = createServer((req, res) => handleRequest(req, res, { engine, brand, logger, config, openapiSpec, pages, assets, accountService, bookingService, billingService, loyaltyService, assistantService, authLimiter, writeLimiter, offerSecret, idempotencyStore, auditLog, holidays, concierge, storage }));
 
 server.listen(config.port, () => {
   logger.info('Server started', { service: brand.name, acronym: brand.acronym, port: config.port, nodeEnv: config.nodeEnv });
@@ -167,7 +180,8 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
     logger.info('Shutdown signal received', { signal });
     if (alertTimer) clearInterval(alertTimer);
-    server.close(() => {
+    server.close(async () => {
+      await storage.close().catch((err) => logger.warn('Storage did not close cleanly', { error: err.message }));
       logger.info('Server stopped');
       process.exit(0);
     });

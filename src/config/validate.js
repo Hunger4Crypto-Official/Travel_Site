@@ -24,6 +24,19 @@ export function productionReadiness(config) {
     }
   }
 
+  // Without storage that survives a restart, every deploy would silently erase
+  // members, orders, and points. The files suit a single instance only.
+  if (!config.databaseUrl) {
+    const missing = [
+      ['ACCOUNTS_FILE', config.accountsEnabled, config.accountsFile],
+      ['ORDERS_FILE', config.bookingEnabled, config.ordersFile],
+      ['LOYALTY_FILE', config.accountsEnabled && config.loyaltyEnabled, config.loyaltyFile]
+    ].filter(([, enabled, file]) => enabled && !file).map(([name]) => name);
+    if (missing.length > 0) {
+      issues.push(`DATABASE_URL must be set in production (or, for a single instance, ${missing.join(', ')})`);
+    }
+  }
+
   if (config.billingEnabled && config.stripeSecretKey && !config.stripeWebhookSecret) {
     issues.push('STRIPE_WEBHOOK_SECRET must be set when Stripe billing is live');
   }

@@ -3,6 +3,8 @@ import { verifyOfferLock } from './offerLock.js';
 
 const SUPPORTED = new Set(['flights', 'hotels', 'cars']);
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// A NUL in particular cannot be stored in Postgres.
+const CONTROL_CHARS = /\p{Cc}/u;
 const DEFAULT_FEE_RATE = 0.02; // 2% booking service fee, waived for the top tier.
 const MAX_PASSENGERS = 9;
 // Cancellation is as easy as booking (FTC click-to-cancel expectation), stated
@@ -14,9 +16,12 @@ const CANCELLATION_POLICY = 'Cancel anytime from your trips. Any refund follows 
 // record; this service owns validation, the tier-aware service fee, owner
 // scoping, and the order lifecycle (pending -> confirmed/failed -> cancelled).
 export class BookingService {
-  constructor({ store, adapters = [], loyalty = null, offerSecret = null, now = () => Date.now(), feeRate = DEFAULT_FEE_RATE } = {}) {
+  constructor({ store, transaction = null, adapters = [], loyalty = null, offerSecret = null, now = () => Date.now(), feeRate = DEFAULT_FEE_RATE } = {}) {
     this.store = store;
     this.loyalty = loyalty;
+    // An order and the points it earns change together or not at all. The default
+    // is for the in-memory stores, whose writes cannot fail part way.
+    this.transaction = transaction ?? ((fn) => fn({ orders: this.store, ...this.loyalty?.stores }));
     // When set, every booked offer must carry a valid server-issued lock, so a
     // client cannot fabricate an offer or tamper with its price.
     this.offerSecret = offerSecret;
@@ -55,68 +60,82 @@ export class BookingService {
     const priceSnapshot = { ...offer.price };
     const snapshot = offerSnapshot(offer);
 
+    // Record the attempt before contacting the supplier: if storage is down the
+    // booking never starts, and one interrupted half way stays visible as pending.
+    const pending = await this.store.create({
+      owner, type, status: 'pending', provider: adapter.name, offer: snapshot,
+      passengers, contact, price: priceSnapshot, serviceFee, total: null,
+      providerRef: null, confirmation: null, bookedPrice: null, live: adapter.live,
+      cancellationPolicy: CANCELLATION_POLICY,
+      lastError: null,
+      history: [{ at: this.now(), status: 'pending', note: 'Booking requested' }]
+    });
+
     let booking;
     try {
       booking = await adapter.book({ offer, passengers, contact });
     } catch (err) {
-      // Persist the failed attempt so it is auditable, then surface the error.
-      this.store.create({
-        owner, type, status: 'failed', provider: adapter.name, offer: snapshot,
-        passengers, contact, price: priceSnapshot, serviceFee, total: null,
-        providerRef: null, confirmation: null, bookedPrice: null, live: adapter.live,
-        lastError: err.message,
-        history: [{ at: this.now(), status: 'failed', note: 'Booking attempt failed' }]
+      // Keep the failed attempt auditable, then surface the supplier's error.
+      await this.store.update(pending.id, {
+        status: 'failed', lastError: err.message,
+        history: [...pending.history, { at: this.now(), status: 'failed', note: 'Booking attempt failed' }]
       });
       throw err;
     }
 
     const status = booking.status || 'confirmed';
-    const order = this.store.create({
-      owner, type, status, provider: adapter.name, offer: snapshot,
-      passengers, contact, price: priceSnapshot, serviceFee,
-      total: round2(numberOr(offer.price.total, 0) + serviceFee),
-      providerRef: booking.providerRef, confirmation: booking.confirmation,
-      bookedPrice: booking.bookedPrice || null, live: booking.live ?? adapter.live,
-      cancellationPolicy: CANCELLATION_POLICY,
-      lastError: null,
-      history: [{ at: this.now(), status, note: 'Booked' }]
-    });
-
-    // Award loyalty points to the signed-in member who booked.
-    if (this.loyalty) {
-      const earned = this.loyalty.earnForBooking(order.owner, order);
-      if (earned) return publicOrder(this.store.update(order.id, { loyaltyEarned: earned.points }));
+    try {
+      return await this.transaction(async (tx) => {
+        const order = await tx.orders.update(pending.id, {
+          status,
+          total: round2(numberOr(offer.price.total, 0) + serviceFee),
+          providerRef: booking.providerRef, confirmation: booking.confirmation,
+          bookedPrice: booking.bookedPrice || null, live: booking.live ?? adapter.live,
+          history: [...pending.history, { at: this.now(), status, note: 'Booked' }]
+        });
+        // Award loyalty points to the signed-in member who booked.
+        const earned = this.loyalty ? await this.loyalty.earnForBooking(owner, order, tx) : null;
+        return publicOrder(earned ? await tx.orders.update(order.id, { loyaltyEarned: earned.points }) : order);
+      });
+    } catch (err) {
+      // The supplier has the booking but we could not record it. Log enough to
+      // reconcile the pending order by hand; the router never sends these out.
+      throw Object.assign(new Error(`A completed booking could not be recorded: ${err.message}`, { cause: err }), {
+        details: { orderId: pending.id, provider: adapter.name, providerRef: booking.providerRef }
+      });
     }
-    return publicOrder(order);
   }
 
-  getOrder(id, context = {}) {
-    const order = this.store.get(id);
+  async getOrder(id, context = {}) {
+    const order = await this.store.get(id);
     if (!order || order.owner !== ownerOf(context)) throw notFound('Order not found');
     return publicOrder(order);
   }
 
-  listOrders(context = {}) {
-    const orders = this.store.list(ownerOf(context)).map(publicOrder);
+  async listOrders(context = {}) {
+    const orders = (await this.store.list(ownerOf(context))).map(publicOrder);
     return { orders, count: orders.length };
   }
 
   async cancelOrder(id, context = {}) {
-    const order = this.store.get(id);
+    const order = await this.store.get(id);
     if (!order || order.owner !== ownerOf(context)) throw notFound('Order not found');
     if (order.status === 'cancelled') return publicOrder(order);
 
     const adapter = this.adapterFor(order.type);
     if (!adapter) throw badRequest(`Cancellation is not available for ${order.type}`);
     const result = await adapter.cancel({ providerRef: order.providerRef });
-    // Claw back any loyalty points awarded for this order so a book-then-cancel
-    // loop cannot mint free credit.
-    if (this.loyalty && order.loyaltyEarned) this.loyalty.reverseForBooking(order.owner, order);
-    const updated = this.store.update(id, {
-      status: 'cancelled', cancelledAt: this.now(), refund: result.refund || null,
-      history: [...(order.history || []), { at: this.now(), status: 'cancelled', note: 'Cancelled' }]
+    const updated = await this.transaction(async (tx) => {
+      const cancelled = await tx.orders.update(id, {
+        status: 'cancelled', cancelledAt: this.now(), refund: result.refund || null,
+        history: [...(order.history || []), { at: this.now(), status: 'cancelled', note: 'Cancelled' }]
+      }, { ifStatus: order.status });
+      // Claw back any loyalty points awarded for this order so a book-then-cancel
+      // loop cannot mint free credit. Only the request that made the change does.
+      if (cancelled && this.loyalty && order.loyaltyEarned) await this.loyalty.reverseForBooking(order.owner, order, tx);
+      return cancelled;
     });
-    return publicOrder(updated);
+    return publicOrder(updated ?? await this.store.get(id));
   }
 
   // Globetrotter (gold) has waived booking service fees; every other tier pays
@@ -138,7 +157,7 @@ function normalizePassengers(list) {
   return list.map((passenger) => {
     const givenName = typeof passenger?.givenName === 'string' ? passenger.givenName.trim() : '';
     const familyName = typeof passenger?.familyName === 'string' ? passenger.familyName.trim() : '';
-    if (!givenName || !familyName) {
+    if (!givenName || !familyName || CONTROL_CHARS.test(givenName + familyName)) {
       throw badRequest('Each passenger needs a given name and a family name');
     }
     return { givenName, familyName };
@@ -147,10 +166,11 @@ function normalizePassengers(list) {
 
 function normalizeContact(contact) {
   const email = typeof contact?.email === 'string' ? contact.email.trim() : '';
-  if (!EMAIL_RE.test(email)) {
+  if (!EMAIL_RE.test(email) || CONTROL_CHARS.test(email)) {
     throw badRequest('A valid contact email is required to book');
   }
   const phone = typeof contact?.phone === 'string' ? contact.phone.trim() : null;
+  if (phone && CONTROL_CHARS.test(phone)) throw badRequest('The contact phone number is not valid');
   return { email: email.toLowerCase(), phone };
 }
 

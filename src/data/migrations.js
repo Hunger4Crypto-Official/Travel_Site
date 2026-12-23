@@ -1,0 +1,62 @@
+// Ordered schema changes for the Postgres store. Each entry runs once per
+// database and is recorded in schema_migrations (see postgresStores.migrate).
+// Never edit an entry that has shipped: append a new one, and keep it backward
+// compatible with the previous release so a rollback still works.
+
+export const MIGRATIONS = [
+  {
+    // IF NOT EXISTS because this schema predates the migration table, so a
+    // database created by an earlier version already has these objects.
+    id: '001_accounts_orders_loyalty',
+    sql: `
+CREATE TABLE IF NOT EXISTS accounts (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  password_hash TEXT,
+  tier TEXT,
+  role TEXT,
+  loyalty_points INTEGER NOT NULL DEFAULT 0,
+  token_generation INTEGER NOT NULL DEFAULT 0,
+  stripe_customer_id TEXT,
+  subscription_id TEXT,
+  subscription_status TEXT,
+  subscription_tier TEXT,
+  subscription_period_end BIGINT,
+  created_at BIGINT,
+  updated_at BIGINT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS accounts_email_key ON accounts (email);
+
+CREATE TABLE IF NOT EXISTS orders (
+  id TEXT PRIMARY KEY,
+  owner TEXT,
+  type TEXT,
+  status TEXT,
+  data JSONB,
+  created_at BIGINT,
+  updated_at BIGINT
+);
+
+CREATE INDEX IF NOT EXISTS orders_owner_idx ON orders (owner);
+
+CREATE TABLE IF NOT EXISTS loyalty_ledger (
+  id TEXT PRIMARY KEY,
+  owner TEXT,
+  type TEXT,
+  points INTEGER,
+  reason TEXT,
+  order_id TEXT,
+  balance_after INTEGER,
+  created_at BIGINT
+);
+
+CREATE INDEX IF NOT EXISTS loyalty_ledger_owner_idx ON loyalty_ledger (owner);
+`
+  },
+  {
+    // Billing webhooks identify a member only by subscription id.
+    id: '002_accounts_subscription_index',
+    sql: 'CREATE INDEX IF NOT EXISTS accounts_subscription_idx ON accounts (subscription_id) WHERE subscription_id IS NOT NULL;'
+  }
+];

@@ -1,14 +1,14 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { writeJsonlAtomic } from '../utils/jsonlFile.js';
 
 const DEFAULT_MAX_ENTRIES = 100000;
 
 // Owner-scoped append-only ledger of loyalty point transactions. In-memory Map
 // keyed by id, best-effort JSONL persistence identical in spirit to OrderStore:
 // a failed write records lastPersistError but never breaks the in-memory
-// mutation, and an unreadable file boots an empty ledger instead of crashing. A
-// Postgres-backed implementation can replace this class behind the same method
-// surface.
+// mutation, and an unreadable file boots an empty ledger instead of crashing.
+// src/data/postgresStores.js implements the same method surface over Postgres.
 export class LoyaltyLedger {
   constructor({ filePath = null, maxEntries = DEFAULT_MAX_ENTRIES, now = () => Date.now(), idFactory = randomUUID } = {}) {
     this.filePath = filePath;
@@ -17,6 +17,7 @@ export class LoyaltyLedger {
     this.idFactory = idFactory;
     this.byId = new Map();
     this.lastPersistError = null;
+    this.loadFailed = false;
     this.load();
   }
 
@@ -27,6 +28,7 @@ export class LoyaltyLedger {
       raw = readFileSync(this.filePath, 'utf8');
     } catch (err) {
       this.lastPersistError = err.message;
+      this.loadFailed = true;
       return;
     }
     const loaded = [];
@@ -75,10 +77,11 @@ export class LoyaltyLedger {
   }
 
   persist() {
-    if (!this.filePath) return;
+    // A file that exists but could not be read at startup is never replaced: it
+    // still holds the real records and this store does not.
+    if (!this.filePath || this.loadFailed) return;
     try {
-      const body = [...this.byId.values()].map((txn) => JSON.stringify(txn)).join('\n');
-      writeFileSync(this.filePath, body ? `${body}\n` : '');
+      writeJsonlAtomic(this.filePath, [...this.byId.values()]);
       this.lastPersistError = null;
     } catch (err) {
       this.lastPersistError = err.message;

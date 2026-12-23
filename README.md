@@ -74,9 +74,9 @@ key (API keys remain for programmatic clients and the ops-only `/ready` and `/me
 - **Membership tiers** ship as a catalog (`src/accounts/membership.js`): Explorer (free), Voyager,
   and Globetrotter. Higher tiers unlock member-only rates and higher loyalty multipliers; billing
   and the member-rate gate arrive in later phases.
-- **Persistence** mirrors the rest of the engine: in-memory by default, best-effort JSONL when
-  `ACCOUNTS_FILE` is set, and a Postgres-backed store can replace it behind the same method surface
-  for production scale.
+- **Persistence:** set `DATABASE_URL` and members, orders, and points live in Postgres. Without it
+  they are in memory, or in JSONL files for a single instance (`ACCOUNTS_FILE`, `ORDERS_FILE`,
+  `LOYALTY_FILE`). Production refuses to start with neither.
 - Accounts can be disabled entirely with `ACCOUNTS_ENABLED=false` (the auth routes then return 404).
 
 ## Managed booking
@@ -119,7 +119,7 @@ Every confirmed booking earns loyalty points equal to the trip total times the m
 multiplier (Explorer 1x, Voyager 2x, Globetrotter 3x). `GET /v1/loyalty` shows the balance,
 multiplier, and transaction history; `POST /v1/loyalty/redeem` burns points for account credit at
 100 points per USD. Balances live on the member record; the ledger keeps the per-transaction
-history (in-memory by default, best-effort JSONL when `LOYALTY_FILE` is set). The earn is wired into
+history, and the two change in one transaction. The earn is wired into
 booking, so it is a real member benefit that compounds with the waived fees and member rates of the
 paid tiers. `LOYALTY_ENABLED=false` disables `/v1/loyalty`.
 
@@ -190,9 +190,9 @@ money-handling service needs:
   (`ALERTS_SWEEP_LEADER`) so scaled deployments do not send duplicate notifications.
 - **Prometheus metrics.** `GET /metrics` serves a Prometheus text exposition on
   `Accept: text/plain` or `?format=prometheus`, and JSON otherwise.
-- **Durable storage path.** A transactional Postgres store for accounts/orders/loyalty ships in
-  `src/data/postgresStores.js` (`DATABASE_URL`); adopting it as the live backend is the documented
-  next step. See `docs/deployment.md` for the container, compose, and CI artifacts.
+- **Durable storage.** With `DATABASE_URL` set, accounts, orders, and loyalty are stored in Postgres
+  (`src/data/`). Migrations run at startup under a lock, a database that cannot be reached stops the
+  start, and `/ready` reports storage health. See `docs/deployment.md`.
 
 ## Lowest-price comparison
 
@@ -358,6 +358,11 @@ src/
     brand.js
     dotenv.js               # zero-dependency .env loader
     env.js                  # single source of truth for configuration
+  data/
+    migrations.js           # ordered Postgres schema changes
+    postgresClient.js       # connection pool (the only module that imports pg)
+    postgresStores.js       # accounts, orders, and ledger over Postgres
+    storage.js              # picks Postgres, JSONL files, or memory from config
   engine/
     dedupe.js               # cross-provider offer de-duplication
     normalizers.js          # all-in price model + offer shape
@@ -403,7 +408,8 @@ test/                       # unit, contract (fixtures/), and router tests
 npm install
 ```
 
-This project currently uses only Node.js built-in modules, so `npm install` does not need to download runtime dependencies.
+The only runtime dependency is [`pg`](https://node-postgres.com), the Postgres driver, and it is
+loaded only when `DATABASE_URL` is set. Everything else uses Node.js built-in modules.
 
 ## Run locally
 
@@ -421,6 +427,9 @@ providers register themselves and the demo stops serving those verticals.
 
 ```bash
 npm test            # unit + contract tests
+
+# Also run the tests that need a real Postgres (each test uses its own scratch schema):
+TEST_DATABASE_URL=postgres://user:password@127.0.0.1:5432/scratch npm test
 npm run coverage    # tests with line/branch coverage
 npm run lint
 npm run check       # lint + test

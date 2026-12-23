@@ -4,6 +4,8 @@ import { getTier, hasMemberRates, benefitsFor, defaultTierId } from './membershi
 // Deliberately permissive: a lightweight shape check, not RFC 5322. Delivery is
 // the real validator once email verification lands in a later phase.
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// A NUL in particular cannot be stored in Postgres.
+const CONTROL_CHARS = /\p{Cc}/u;
 
 // A fixed decoy hash so login runs the same scrypt work whether or not the
 // email exists, closing the timing oracle that would otherwise enumerate
@@ -22,13 +24,13 @@ export class AccountService {
   async signup(input = {}) {
     const email = normalizeEmail(input.email);
     const passwordHash = await hashPassword(input.password);
-    const user = this.store.create({ email, passwordHash, tier: defaultTierId(), role: 'member' });
+    const user = await this.store.create({ email, passwordHash, tier: defaultTierId(), role: 'member' });
     return { user: publicUser(user), token: this.sessions.issue(user.id, user.tokenGeneration) };
   }
 
   async login(input = {}) {
     const email = normalizeEmail(input.email);
-    const user = this.store.findByEmail(email);
+    const user = await this.store.findByEmail(email);
     // Always verify against a real hash (the decoy when the user is absent) so
     // both branches do equal scrypt work and cannot be timed apart.
     const passwordOk = await verifyPassword(input.password ?? '', user ? user.passwordHash : DECOY_HASH);
@@ -42,10 +44,10 @@ export class AccountService {
   // password hash), for the router to attach identity. Returns null when the
   // token is missing, invalid, expired, the user no longer exists, or the
   // token's generation is stale (logged out / password changed).
-  identify(token) {
+  async identify(token) {
     const session = this.sessions.verify(token);
     if (!session) return null;
-    const user = this.store.get(session.userId);
+    const user = await this.store.get(session.userId);
     if (!user) return null;
     if ((user.tokenGeneration ?? 0) !== session.gen) return null;
     return { user, session };
@@ -61,15 +63,15 @@ export class AccountService {
     return publicUser(user);
   }
 
-  setTier(userId, tierId) {
+  async setTier(userId, tierId) {
     if (!getTier(tierId)) throw badRequest('Unknown membership tier');
-    const updated = this.store.update(userId, { tier: tierId });
+    const updated = await this.store.update(userId, { tier: tierId });
     return updated ? publicUser(updated) : null;
   }
 }
 
 function normalizeEmail(email) {
-  if (typeof email !== 'string' || !EMAIL_RE.test(email.trim())) {
+  if (typeof email !== 'string' || !EMAIL_RE.test(email.trim()) || CONTROL_CHARS.test(email)) {
     throw badRequest('A valid email address is required');
   }
   return email.trim().toLowerCase();

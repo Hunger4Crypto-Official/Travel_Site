@@ -1,71 +1,37 @@
 // Postgres-backed transactional data layer.
 //
 // Shape mirrors src/billing/paymentGateway.js: a factory that takes an injected
-// query function so it is trivially testable without a live database. The module
-// imports node builtins only (randomUUID for id generation); the `pg` driver is
-// never imported here. The caller wires up a real pool/client and passes a
-// `query(sql, params) => Promise<{ rows }>` adapter that speaks Postgres-style
+// query function so it is testable without a live database. The `pg` driver is
+// never imported here; src/data/postgres.js owns the pool and passes in
+// `query(sql, params) => Promise<{ rows }>`, which speaks Postgres-style
 // positional params ($1, $2, ...).
 //
-// The returned stores mirror the in-memory AccountStore / OrderStore /
-// LoyaltyLedger method surfaces and return the same camelCase object shapes, so
-// a Postgres implementation drops in behind the same contracts. Client-facing
-// strings avoid em dashes on purpose.
+// The returned stores share the method surface and camelCase object shapes of
+// the in-memory AccountStore / OrderStore / LoyaltyLedger, which
+// test/data/storeContract.test.js proves against both. Client-facing strings
+// avoid em dashes on purpose.
 //
-// transaction(fn) assumes the injected `query` represents a single connection
-// for the duration of the callback, so BEGIN / COMMIT / ROLLBACK apply to the
-// same session. The caller is responsible for handing a connection-bound query
-// to createPostgresStores when transactional guarantees are required.
+// transaction(fn) needs every statement on one connection, which a pooled query
+// does not guarantee. Pass `connect() => Promise<{ query, release }>` to check
+// one out per transaction; without it, `query` itself must be a single
+// connection. Inside fn, use the stores it is handed, not the outer ones.
 
 import { randomUUID } from 'node:crypto';
+import { MIGRATIONS } from './migrations.js';
 
-export const SCHEMA_SQL = `
-CREATE TABLE IF NOT EXISTS accounts (
-  id TEXT PRIMARY KEY,
-  email TEXT NOT NULL,
-  password_hash TEXT,
-  tier TEXT,
-  role TEXT,
-  loyalty_points INTEGER NOT NULL DEFAULT 0,
-  token_generation INTEGER NOT NULL DEFAULT 0,
-  stripe_customer_id TEXT,
-  subscription_id TEXT,
-  subscription_status TEXT,
-  subscription_tier TEXT,
-  subscription_period_end BIGINT,
-  created_at BIGINT,
-  updated_at BIGINT
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS accounts_email_key ON accounts (email);
-
-CREATE TABLE IF NOT EXISTS orders (
-  id TEXT PRIMARY KEY,
-  owner TEXT,
-  type TEXT,
-  status TEXT,
-  data JSONB,
-  created_at BIGINT,
-  updated_at BIGINT
-);
-
-CREATE INDEX IF NOT EXISTS orders_owner_idx ON orders (owner);
-
-CREATE TABLE IF NOT EXISTS loyalty_ledger (
-  id TEXT PRIMARY KEY,
-  owner TEXT,
-  type TEXT,
-  points INTEGER,
-  reason TEXT,
-  order_id TEXT,
-  balance_after INTEGER,
-  created_at BIGINT
-);
-
-CREATE INDEX IF NOT EXISTS loyalty_ledger_owner_idx ON loyalty_ledger (owner);
-`;
+// Any fixed number works; it only has to be the same in every instance, so
+// that two of them starting together do not apply the same migration twice.
+const MIGRATION_LOCK_ID = 7206431;
 
 const POSTGRES_UNIQUE_VIOLATION = '23505';
+// Text Postgres cannot store: a NUL character, in a text or a jsonb value.
+const POSTGRES_UNSTORABLE_TEXT = new Set(['22021', '22P05']);
+
+// BIGINT columns arrive from the driver as strings, because they can exceed what
+// a JS number holds exactly. Ours are epoch milliseconds, which never do.
+function toNumber(value) {
+  return value === null || value === undefined ? null : Number(value);
+}
 
 // Map an accounts row (snake_case columns) into the camelCase object shape the
 // in-memory AccountStore returns.
@@ -83,9 +49,9 @@ function mapAccountRow(row) {
     subscriptionId: row.subscription_id,
     subscriptionStatus: row.subscription_status,
     subscriptionTier: row.subscription_tier,
-    subscriptionPeriodEnd: row.subscription_period_end,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at
+    subscriptionPeriodEnd: toNumber(row.subscription_period_end),
+    createdAt: toNumber(row.created_at),
+    updatedAt: toNumber(row.updated_at)
   };
 }
 
@@ -100,8 +66,8 @@ function mapOrderRow(row) {
     owner: row.owner,
     type: row.type,
     status: row.status,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at
+    createdAt: toNumber(row.created_at),
+    updatedAt: toNumber(row.updated_at)
   };
 }
 
@@ -117,13 +83,13 @@ function mapLedgerRow(row) {
     reason: row.reason,
     orderId: row.order_id,
     balanceAfter: row.balance_after,
-    createdAt: row.created_at
+    createdAt: toNumber(row.created_at)
   };
 }
 
-function conflict(message) {
-  const err = new Error(message);
-  err.statusCode = 409;
+function httpError(statusCode, message, cause) {
+  const err = new Error(message, { cause });
+  err.statusCode = statusCode;
   return err;
 }
 
@@ -142,9 +108,57 @@ const ACCOUNT_UPDATE_COLUMNS = {
   subscriptionPeriodEnd: 'subscription_period_end'
 };
 
-export function createPostgresStores({ query, now = () => Date.now(), idFactory = randomUUID }) {
+export function createPostgresStores({ query: runQuery, connect = null, now = () => Date.now(), idFactory = randomUUID }) {
+  async function query(sql, params) {
+    try {
+      return await runQuery(sql, params);
+    } catch (err) {
+      if (POSTGRES_UNSTORABLE_TEXT.has(err.code)) throw httpError(400, 'The request contains characters that cannot be stored', err);
+      throw err;
+    }
+  }
+
+  // Apply every migration this database has not recorded yet, all or nothing.
+  // The lock is held until commit, so instances that start together take turns.
   async function migrate() {
-    await query(SCHEMA_SQL);
+    return onOneConnection(async (run) => {
+      await run('SET LOCAL statement_timeout = 0');
+      await run('SELECT pg_advisory_xact_lock($1)', [MIGRATION_LOCK_ID]);
+      await run('CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at BIGINT NOT NULL)');
+      const { rows } = await run('SELECT id FROM schema_migrations');
+      const done = new Set(rows.map((row) => row.id));
+      const pending = MIGRATIONS.filter((migration) => !done.has(migration.id));
+      for (const migration of pending) {
+        await run(migration.sql);
+        await run('INSERT INTO schema_migrations (id, applied_at) VALUES ($1, $2)', [migration.id, now()]);
+      }
+      return pending.map((migration) => migration.id);
+    });
+  }
+
+  async function onOneConnection(fn) {
+    const client = connect ? await connect() : { query, release() {} };
+    let unusable = null;
+    try {
+      await client.query('BEGIN');
+      const result = await fn(client.query);
+      await client.query('COMMIT');
+      return result;
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        // The connection is gone or stuck in the transaction: do not reuse it.
+        unusable = rollbackError;
+      }
+      throw err;
+    } finally {
+      client.release(unusable);
+    }
+  }
+
+  async function transaction(fn) {
+    return onOneConnection((clientQuery) => fn(createPostgresStores({ query: clientQuery, now, idFactory })));
   }
 
   const accounts = {
@@ -163,7 +177,7 @@ export function createPostgresStores({ query, now = () => Date.now(), idFactory 
         return mapAccountRow(rows[0]);
       } catch (err) {
         if (err && err.code === POSTGRES_UNIQUE_VIOLATION) {
-          throw conflict('An account with that email already exists');
+          throw httpError(409, 'An account with that email already exists');
         }
         throw err;
       }
@@ -176,6 +190,31 @@ export function createPostgresStores({ query, now = () => Date.now(), idFactory 
 
     async findByEmail(email) {
       const { rows } = await query('SELECT * FROM accounts WHERE email = $1', [email]);
+      return mapAccountRow(rows[0]);
+    },
+
+    async findBySubscription(subscriptionId) {
+      const { rows } = await query('SELECT * FROM accounts WHERE subscription_id = $1', [subscriptionId]);
+      return mapAccountRow(rows[0]);
+    },
+
+    // Balance changes are single statements so that two requests for the same
+    // member can never both start from the same old balance.
+    async addPoints(id, delta) {
+      const { rows } = await query(
+        `UPDATE accounts SET loyalty_points = GREATEST(0, loyalty_points + $2), updated_at = $3
+         WHERE id = $1 RETURNING *`,
+        [id, delta, now()]
+      );
+      return mapAccountRow(rows[0]);
+    },
+
+    async spendPoints(id, points) {
+      const { rows } = await query(
+        `UPDATE accounts SET loyalty_points = loyalty_points - $2, updated_at = $3
+         WHERE id = $1 AND loyalty_points >= $2 RETURNING *`,
+        [id, points, now()]
+      );
       return mapAccountRow(rows[0]);
     },
 
@@ -231,20 +270,21 @@ export function createPostgresStores({ query, now = () => Date.now(), idFactory 
       return rows.map(mapOrderRow);
     },
 
-    async update(id, patch = {}) {
+    async update(id, patch = {}, { ifStatus = null } = {}) {
       const { status = null, ...dataPatch } = patch;
       const timestamp = now();
       // Merge the patch into the existing jsonb via ||, promote status when the
       // patch carries it (COALESCE keeps the old value otherwise), and bump
-      // updated_at. Returns null when no row matched.
+      // updated_at. Returns null when no row matched, which includes an order that
+      // is no longer in the ifStatus the caller expects.
       const { rows } = await query(
         `UPDATE orders
            SET data = COALESCE(data, '{}'::jsonb) || $2::jsonb,
                status = COALESCE($3, status),
                updated_at = $4
-         WHERE id = $1
+         WHERE id = $1 AND ($5::text IS NULL OR status = $5)
          RETURNING *`,
-        [id, dataPatch, status, timestamp]
+        [id, dataPatch, status, timestamp, ifStatus]
       );
       return mapOrderRow(rows[0]);
     },
@@ -282,18 +322,6 @@ export function createPostgresStores({ query, now = () => Date.now(), idFactory 
       return rows[0].count;
     }
   };
-
-  async function transaction(fn) {
-    await query('BEGIN');
-    try {
-      const result = await fn();
-      await query('COMMIT');
-      return result;
-    } catch (err) {
-      await query('ROLLBACK');
-      throw err;
-    }
-  }
 
   return { accounts, orders, ledger, transaction, migrate };
 }

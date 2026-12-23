@@ -85,7 +85,7 @@ export async function handleRequest(req, res, deps) {
   }
 }
 
-async function routeRequest(req, res, { engine, brand, logger, config, openapiSpec = null, pages = {}, assets = {}, accountService = null, bookingService = null, billingService = null, loyaltyService = null, assistantService = null, authLimiter = null, writeLimiter = null, offerSecret = null, idempotencyStore = null, auditLog = null, holidays = null, concierge = null }) {
+async function routeRequest(req, res, { engine, brand, logger, config, openapiSpec = null, pages = {}, assets = {}, accountService = null, bookingService = null, billingService = null, loyaltyService = null, assistantService = null, authLimiter = null, writeLimiter = null, offerSecret = null, idempotencyStore = null, auditLog = null, holidays = null, concierge = null, storage = null }) {
   const context = createRequestContext(req);
   setHeaders(res, responseHeaders({ requestId: context.requestId, origin: req.headers.origin, allowedOrigins: config.allowedOrigins }));
 
@@ -226,7 +226,7 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
       }
       if (pathname === '/v1/auth/logout') {
         // Invalidate every existing token for this user, not just this cookie.
-        if (identity) { accountService.logout(identity.user); audit({ actor: identity.user.id, action: 'account.logout' }); }
+        if (identity) { await accountService.logout(identity.user); audit({ actor: identity.user.id, action: 'account.logout' }); }
         res.setHeader('Set-Cookie', clearCookie(config));
         return ok(200, { signedOut: true });
       }
@@ -251,7 +251,7 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
     try {
       if (pathname === '/v1/billing/webhook') {
         const raw = await readRawBody(req);
-        return ok(200, billingService.handleWebhook(raw, req.headers['stripe-signature']));
+        return ok(200, await billingService.handleWebhook(raw, req.headers['stripe-signature']));
       }
       if (!identity) return fail(401, 'Sign in to manage your membership');
       const userPrincipal = `user:${identity.user.id}`;
@@ -285,12 +285,12 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
     const userPrincipal = `user:${identity.user.id}`;
     try {
       if (pathname === '/v1/loyalty') {
-        return ok(200, loyaltyService.summary(identity.user), { principal: userPrincipal });
+        return ok(200, await loyaltyService.summary(identity.user), { principal: userPrincipal });
       }
       const idem = idemKeyFor(userPrincipal);
       if (replayIdempotent(idem)) return;
       const body = await readJsonBody(req);
-      return okIdempotent(idem, 200, loyaltyService.redeem(identity.user, body.points), { principal: userPrincipal });
+      return okIdempotent(idem, 200, await loyaltyService.redeem(identity.user, body.points), { principal: userPrincipal });
     } catch (err) {
       const statusCode = err.statusCode || 500;
       const message = statusCode >= 500 ? 'Unexpected error' : err.message;
@@ -338,6 +338,12 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
 
   if (pathname === '/ready') {
     const readiness = engine.readiness();
+    if (storage) {
+      const { ok: storageOk, error: storageError } = await storage.check();
+      if (!storageOk) logger?.warn('Storage check failed', { storage: storage.kind, error: storageError });
+      readiness.storage = { kind: storage.kind, ok: storageOk };
+      readiness.ok = readiness.ok && storageOk;
+    }
     return ok(readiness.ok ? 200 : 503, readiness);
   }
 
@@ -419,7 +425,7 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
           audit({ actor: principal, action: 'order.create', target: order.id, meta: { total: order.total } });
           return okIdempotent(idem, 201, order, { principal });
         }
-        return ok(200, bookingService.listOrders({ principal }), { principal });
+        return ok(200, await bookingService.listOrders({ principal }), { principal });
       }
       let orderId;
       try {
@@ -432,7 +438,7 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
         audit({ actor: principal, action: 'order.cancel', target: orderId });
         return ok(200, cancelledOrder, { principal });
       }
-      return ok(200, bookingService.getOrder(orderId, { principal }), { principal });
+      return ok(200, await bookingService.getOrder(orderId, { principal }), { principal });
     }
 
     // Rate-limit per authenticated principal when available, else per client IP.

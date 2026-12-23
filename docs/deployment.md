@@ -1,18 +1,20 @@
 # Deployment Runbook
 
 Production operations guide for THE Travel Club API server. The app is a
-zero-dependency Node.js 22 ESM HTTP server. It boots with demo and no-key
-providers when nothing is configured, so most settings below harden a real
-deployment rather than being strictly required to start.
+Node.js 22 ESM HTTP server whose only runtime dependency is the Postgres
+driver. In development it boots with nothing configured. With
+`NODE_ENV=production` it refuses to start until the secrets and the storage
+below are set.
 
 ## 1. Required environment and secrets
 
-Set stable, long, random values for every signing secret. If a secret is unset
-the app falls back to an ephemeral value, which silently invalidates sessions
-and in-flight offers on every restart.
+Set stable, long, random values for every signing secret. In production the
+app does not start without them; elsewhere it falls back to an ephemeral value,
+which invalidates sessions and in-flight offers on every restart.
 
 | Variable | Purpose |
 | --- | --- |
+| `DATABASE_URL` | Postgres connection string for members, orders, and points. Required in production unless the JSONL files below are set. |
 | `SESSION_SECRET` | Signs stateless session cookies. Must be stable across restarts and identical on every instance, or logins break. |
 | `OFFER_SIGNING_SECRET` | Signs bookable search offers so a client cannot tamper with a price or fabricate an offer at checkout. Must be stable and shared across instances. |
 | `STRIPE_SECRET_KEY` | Stripe merchant key (`sk_live_...`) for membership billing. |
@@ -65,8 +67,23 @@ otherwise alerts are checked and notifications delivered N times.
   (see `docker-compose.yml` `redis` service) is the path to consistent limits
   across instances.
 
-## 5. Postgres backups and tested restore
+## 5. Postgres storage, backups, and tested restore
 
+- `DATABASE_URL` moves members, orders, and points into Postgres. Append
+  `?sslmode=verify-full` when the database is reached over a network you do not
+  control.
+- Schema migrations (`src/data/migrations.js`) run at startup, in one
+  transaction and under a lock, so instances that start together are safe. The
+  database user needs permission to create tables in its schema.
+- A database that cannot be reached or migrated stops the start with
+  `Startup blocked` in the log. While running, `GET /ready` returns 503 when the
+  database stops answering.
+- For a single instance without Postgres, set `ACCOUNTS_FILE`, `ORDERS_FILE`,
+  and `LOYALTY_FILE` to paths in a mounted directory (not single mounted files:
+  each write replaces the file). Never share those files between instances.
+- Price alerts, price history, and the audit log are kept in files
+  (`ALERTS_FILE`, `PRICE_HISTORY_FILE`, `AUDIT_LOG_FILE`); without them they
+  are lost on restart. The compose file puts them on the `app-data` volume.
 - Take automated, scheduled backups (managed snapshots or `pg_dump`) and ship
   them off-host to durable storage.
 - Encrypt backups at rest and enforce a retention policy.
@@ -92,7 +109,7 @@ otherwise alerts are checked and notifications delivered N times.
   cannot starve its host. In compose use `deploy.resources.limits`; in
   Kubernetes set `requests` and `limits`.
 - Run the container read-only where possible; the only writable path the app
-  may need is `./data` for optional JSONL stores (or use Postgres instead).
+  needs is `./data`, for the JSONL files you configure.
 
 ## 8. Rolling deploy and rollback
 
@@ -104,8 +121,9 @@ otherwise alerts are checked and notifications delivered N times.
 - Rollback = redeploy the previous known-good image tag. Because sessions and
   offers are signed with stable secrets, a rollback does not invalidate them as
   long as the secrets are unchanged.
-- Apply database migrations in a backward-compatible order (expand, deploy,
-  contract) so a rollback does not hit an incompatible schema.
+- Migrations run when the new version starts, so write them in a
+  backward-compatible order (expand, deploy, contract): the previous version
+  keeps running against the new schema during the deploy and after a rollback.
 
 ## 9. Secret rotation
 

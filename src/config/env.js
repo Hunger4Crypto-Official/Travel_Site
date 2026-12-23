@@ -127,7 +127,8 @@ export function loadConfig(env = process.env) {
     // horizontally-scaled deployments do not send duplicate notifications.
     alertsSweepLeader: env.ALERTS_SWEEP_LEADER !== 'false',
     // Postgres connection string. When set, durable transactional storage backs
-    // accounts/orders/loyalty instead of the in-memory + JSONL dev stores.
+    // accounts/orders/loyalty instead of the in-memory + JSONL dev stores
+    // (src/data/storage.js).
     databaseUrl: env.DATABASE_URL || null,
 
     // Immutable audit trail + free public-holidays enrichment.

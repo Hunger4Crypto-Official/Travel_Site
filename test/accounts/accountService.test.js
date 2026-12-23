@@ -69,33 +69,33 @@ test('login fails for unknown user, wrong password, and missing password', async
 test('identify resolves a valid token, and is null for invalid or vanished user', async () => {
   const { service, store } = makeService();
   const { user, token } = await service.signup({ email: 'id@x.com', password: 'correct-horse' });
-  const found = service.identify(token);
+  const found = await service.identify(token);
   assert.equal(found.user.id, user.id);
   assert.equal(found.session.userId, user.id);
-  assert.equal(service.identify('garbage'), null);
-  assert.equal(service.identify(null), null);
+  assert.equal(await service.identify('garbage'), null);
+  assert.equal(await service.identify(null), null);
   store.byId.delete(user.id);
-  assert.equal(service.identify(token), null);
+  assert.equal(await service.identify(token), null);
 });
 
 test('logout invalidates existing tokens (generation bump)', async () => {
   const { service } = makeService();
   const { user, token } = await service.signup({ email: 'out@x.com', password: 'correct-horse' });
-  assert.ok(service.identify(token), 'the token is valid before logout');
-  service.logout(user);
-  assert.equal(service.identify(token), null, 'the old token no longer verifies after logout');
+  assert.ok(await service.identify(token), 'the token is valid before logout');
+  await service.logout(user);
+  assert.equal(await service.identify(token), null, 'the old token no longer verifies after logout');
   // A fresh login mints a token at the new generation, which does verify.
   const relogin = await service.login({ email: 'out@x.com', password: 'correct-horse' });
-  assert.ok(service.identify(relogin.token));
+  assert.ok(await service.identify(relogin.token));
 });
 
-test('identify and logout tolerate a legacy user without a tokenGeneration field', () => {
+test('identify and logout tolerate a legacy user without a tokenGeneration field', async () => {
   const { service, store } = makeService();
   store.byId.set('legacy', { id: 'legacy', email: 'l@x.com', passwordHash: 'h', tier: 'free', role: 'member' });
-  assert.ok(service.identify('tok:legacy:0'), 'a generation-less user verifies at generation 0');
-  service.logout(store.get('legacy'));
+  assert.ok(await service.identify('tok:legacy:0'), 'a generation-less user verifies at generation 0');
+  await service.logout(store.get('legacy'));
   assert.equal(store.get('legacy').tokenGeneration, 1);
-  assert.equal(service.identify('tok:legacy:0'), null, 'the old token is now stale');
+  assert.equal(await service.identify('tok:legacy:0'), null, 'the old token is now stale');
 });
 
 test('me returns the public shape', async () => {
@@ -108,11 +108,11 @@ test('me returns the public shape', async () => {
 test('setTier updates a known tier, rejects unknown, and is null for a missing user', async () => {
   const { service } = makeService();
   const { user } = await service.signup({ email: 'tier@x.com', password: 'correct-horse' });
-  const upgraded = service.setTier(user.id, 'gold');
+  const upgraded = await service.setTier(user.id, 'gold');
   assert.equal(upgraded.tier, 'gold');
   assert.equal(upgraded.memberRates, true);
-  assert.throws(() => service.setTier(user.id, 'platinum-plus'), (e) => e.statusCode === 400);
-  assert.equal(service.setTier('missing-user', 'gold'), null);
+  await assert.rejects(() => service.setTier(user.id, 'platinum-plus'), (e) => e.statusCode === 400);
+  assert.equal(await service.setTier('missing-user', 'gold'), null);
 });
 
 test('publicUser falls back to the default tier and default loyalty when unknown', () => {

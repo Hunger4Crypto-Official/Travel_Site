@@ -34,7 +34,7 @@ export class BillingService {
     const subscription = await this.gateway.createSubscription({
       customerId, priceId: this.priceIds[tierId] ?? null, tierId
     });
-    const updated = this.store.update(user.id, {
+    const updated = await this.store.update(user.id, {
       tier: tierId,
       stripeCustomerId: customerId,
       subscriptionId: subscription.subscriptionId,
@@ -50,7 +50,7 @@ export class BillingService {
       throw badRequest('There is no active subscription to cancel');
     }
     const result = await this.gateway.cancelSubscription({ subscriptionId: user.subscriptionId });
-    const updated = this.store.update(user.id, {
+    const updated = await this.store.update(user.id, {
       tier: 'free',
       subscriptionStatus: result.status,
       subscriptionTier: null,
@@ -73,7 +73,7 @@ export class BillingService {
   // Verify, parse, and apply a gateway webhook. Fails CLOSED: with no configured
   // secret we cannot authenticate the sender, so we refuse to apply anything
   // rather than let an unauthenticated caller mutate a member's tier.
-  handleWebhook(rawBody, signatureHeader) {
+  async handleWebhook(rawBody, signatureHeader) {
     if (!this.webhookSecret) {
       const err = new Error('Webhook signature verification is not configured');
       err.statusCode = 503;
@@ -84,29 +84,22 @@ export class BillingService {
     return this.applyEvent(this.gateway.parseWebhookEvent(rawBody));
   }
 
-  applyEvent(event) {
+  async applyEvent(event) {
     const type = event?.type;
     const subscriptionId = event?.data?.object?.id;
     if (!subscriptionId) return { applied: false, reason: 'no subscription id' };
-    const user = this.findBySubscription(subscriptionId);
+    const user = await this.store.findBySubscription(subscriptionId);
     if (!user) return { applied: false, reason: 'no matching member' };
 
     if (type === 'customer.subscription.deleted') {
-      this.store.update(user.id, { tier: 'free', subscriptionStatus: 'canceled', subscriptionTier: null, subscriptionId: null, subscriptionPeriodEnd: null });
+      await this.store.update(user.id, { tier: 'free', subscriptionStatus: 'canceled', subscriptionTier: null, subscriptionId: null, subscriptionPeriodEnd: null });
       return { applied: true, action: 'downgraded', userId: user.id };
     }
     if (type === 'customer.subscription.updated') {
-      this.store.update(user.id, { subscriptionStatus: event.data.object.status ?? user.subscriptionStatus });
+      await this.store.update(user.id, { subscriptionStatus: event.data.object.status ?? user.subscriptionStatus });
       return { applied: true, action: 'status-synced', userId: user.id };
     }
     return { applied: false, reason: 'ignored event type' };
-  }
-
-  findBySubscription(subscriptionId) {
-    for (const user of this.store.byId.values()) {
-      if (user.subscriptionId === subscriptionId) return user;
-    }
-    return null;
   }
 }
 

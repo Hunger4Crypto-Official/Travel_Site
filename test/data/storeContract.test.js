@@ -1,0 +1,228 @@
+// One contract, run against both kinds of storage. A store method that behaves
+// differently in memory and in Postgres is a bug that only production would see.
+import { after, before, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createStorage } from '../../src/data/storage.js';
+import { MIGRATIONS } from '../../src/data/migrations.js';
+import { AccountService } from '../../src/accounts/accountService.js';
+import { BillingService } from '../../src/billing/billingService.js';
+import { BookingService } from '../../src/booking/bookingService.js';
+import { LoyaltyService } from '../../src/loyalty/loyaltyService.js';
+import { createSessionManager } from '../../src/accounts/sessions.js';
+import { createStripeGateway } from '../../src/billing/paymentGateway.js';
+import { createDuffelAdapter } from '../../src/booking/duffelAdapter.js';
+import { createScratchDatabase, skipWithoutDatabase } from '../helpers/testDatabase.js';
+
+const memoryConfig = { databaseUrl: null };
+let emails = 0;
+const email = () => `member${(emails += 1)}@example.com`;
+const tick = () => new Promise((resolve) => setTimeout(resolve, 2)); // distinct createdAt values
+
+function contract(name, open, options = {}) {
+  describe(`${name} storage`, options, () => {
+    let storage;
+    let release;
+    before(async () => { ({ storage, release } = await open()); });
+    after(() => release());
+
+    test('accounts: create, look up, update, and refuse a duplicate email', async () => {
+      const address = email();
+      const user = await storage.accounts.create({ email: address, passwordHash: 'h' });
+      assert.deepEqual(user, {
+        id: user.id, email: address, passwordHash: 'h', tier: 'free', role: 'member',
+        loyaltyPoints: 0, tokenGeneration: 0, stripeCustomerId: null, subscriptionId: null,
+        subscriptionStatus: null, subscriptionTier: null, subscriptionPeriodEnd: null,
+        createdAt: user.createdAt, updatedAt: user.createdAt
+      });
+      assert.equal(typeof user.createdAt, 'number');
+      assert.deepEqual(await storage.accounts.get(user.id), user);
+      assert.deepEqual(await storage.accounts.findByEmail(address), user);
+      assert.equal(await storage.accounts.get('missing'), null);
+      assert.equal(await storage.accounts.findByEmail('missing@example.com'), null);
+      await assert.rejects(async () => storage.accounts.create({ email: address, passwordHash: 'h' }), (err) => err.statusCode === 409);
+
+      const updated = await storage.accounts.update(user.id, { tier: 'gold', email: 'other@example.com', id: 'x' });
+      assert.equal(updated.tier, 'gold');
+      assert.equal(updated.email, address, 'email and id never change');
+      assert.equal(updated.id, user.id);
+      assert.equal(await storage.accounts.update('missing', { tier: 'gold' }), null);
+      assert.ok(await storage.accounts.count() >= 1);
+    });
+
+    test('accounts: a member is found by subscription id, with a numeric period end', async () => {
+      const user = await storage.accounts.create({ email: email(), passwordHash: 'h' });
+      await storage.accounts.update(user.id, { subscriptionId: `sub_${user.id}`, subscriptionPeriodEnd: 1893456000000 });
+      const found = await storage.accounts.findBySubscription(`sub_${user.id}`);
+      assert.equal(found.id, user.id);
+      assert.equal(found.subscriptionPeriodEnd, 1893456000000);
+      assert.equal(await storage.accounts.findBySubscription('sub_missing'), null);
+    });
+
+    test('accounts: points never go below zero and are never spent twice', async () => {
+      const user = await storage.accounts.create({ email: email(), passwordHash: 'h' });
+      await Promise.all(Array.from({ length: 10 }, async () => storage.accounts.addPoints(user.id, 10)));
+      assert.equal((await storage.accounts.get(user.id)).loyaltyPoints, 100);
+
+      const spends = await Promise.all(Array.from({ length: 5 }, async () => storage.accounts.spendPoints(user.id, 60)));
+      assert.equal(spends.filter(Boolean).length, 1, 'only one of five overlapping spends is covered');
+      assert.equal((await storage.accounts.get(user.id)).loyaltyPoints, 40);
+      assert.equal((await storage.accounts.addPoints(user.id, -999)).loyaltyPoints, 0);
+      assert.equal(await storage.accounts.addPoints('missing', 1), null);
+      assert.equal(await storage.accounts.spendPoints('missing', 1), null);
+    });
+
+    test('orders: create, list newest first by owner, and update conditionally', async () => {
+      const owner = `user:${email()}`;
+      const first = await storage.orders.create({ owner, type: 'flights', status: 'pending', price: { total: 12.5 }, note: null });
+      assert.deepEqual(first, { id: first.id, owner, type: 'flights', status: 'pending', price: { total: 12.5 }, note: null, createdAt: first.createdAt, updatedAt: first.createdAt });
+      assert.equal(typeof first.createdAt, 'number');
+      await tick();
+      const second = await storage.orders.create({ owner, type: 'hotels', status: 'confirmed' });
+      assert.deepEqual((await storage.orders.list(owner)).map((order) => order.id), [second.id, first.id]);
+      assert.deepEqual(await storage.orders.list('user:nobody'), []);
+      assert.deepEqual(await storage.orders.get(first.id), first);
+      assert.equal(await storage.orders.get('missing'), null);
+
+      const updated = await storage.orders.update(first.id, { status: 'confirmed', confirmation: 'ABC' }, { ifStatus: 'pending' });
+      assert.equal(updated.status, 'confirmed');
+      assert.equal(updated.confirmation, 'ABC');
+      assert.equal(updated.createdAt, first.createdAt);
+      assert.equal(await storage.orders.update(first.id, { status: 'failed' }, { ifStatus: 'pending' }), null);
+      assert.equal((await storage.orders.update(first.id, { note: 'kept status' })).status, 'confirmed');
+      assert.equal(await storage.orders.update('missing', { note: 1 }), null);
+      assert.ok(await storage.orders.count() >= 2);
+    });
+
+    test('ledger: record and list newest first by owner', async () => {
+      const owner = email();
+      const earn = await storage.ledger.record({ owner, type: 'earn', points: 5, reason: 'Booking o1', orderId: 'o1', balanceAfter: 5 });
+      assert.deepEqual(earn, { id: earn.id, owner, type: 'earn', points: 5, reason: 'Booking o1', orderId: 'o1', balanceAfter: 5, createdAt: earn.createdAt });
+      assert.equal(typeof earn.createdAt, 'number');
+      await tick();
+      const redeem = await storage.ledger.record({ owner, type: 'redeem', points: 5, balanceAfter: 0 });
+      assert.equal(redeem.reason, null);
+      assert.equal(redeem.orderId, null);
+      assert.deepEqual((await storage.ledger.list(owner)).map((entry) => entry.id), [redeem.id, earn.id]);
+      assert.ok(await storage.ledger.count() >= 2);
+    });
+
+    test('the services work end to end: book, earn, subscribe, webhook, cancel, redeem', async () => {
+      const { accounts, orders, ledger, transaction } = storage;
+      const accountService = new AccountService({ store: accounts, sessions: createSessionManager({ secret: 'contract-secret' }) });
+      const loyalty = new LoyaltyService({ ledger, accountStore: accounts, transaction });
+      const booking = new BookingService({ store: orders, transaction, loyalty, adapters: [createDuffelAdapter()] });
+      const billing = new BillingService({ store: accounts, gateway: createStripeGateway() });
+
+      const { token } = await accountService.signup({ email: email(), password: 'correct-horse' });
+      const { user } = await accountService.identify(token);
+      const context = { principal: `user:${user.id}`, tier: 'free' };
+      const request = {
+        type: 'flights', offer: { id: 'off_1', price: { total: 200, currency: 'USD' } },
+        passengers: [{ givenName: 'Ada', familyName: 'Lovelace' }], contact: { email: 'ada@example.com' }
+      };
+      const order = await booking.createOrder(request, context);
+      assert.equal(order.status, 'confirmed');
+      assert.equal(order.loyaltyEarned, 200);
+      assert.deepEqual(order.history.map((entry) => entry.status), ['pending', 'confirmed']);
+      assert.deepEqual(await booking.getOrder(order.id, context), order);
+
+      await billing.subscribe(user, 'gold');
+      const { subscriptionId } = await accounts.get(user.id);
+      const event = await billing.applyEvent({ type: 'customer.subscription.deleted', data: { object: { id: subscriptionId } } });
+      assert.equal(event.action, 'downgraded');
+      assert.equal((await accounts.get(user.id)).tier, 'free');
+
+      await booking.createOrder(request, context); // +200, total 400
+      const cancels = await Promise.all([booking.cancelOrder(order.id, context), booking.cancelOrder(order.id, context)]);
+      assert.deepEqual(cancels.map((o) => o.status), ['cancelled', 'cancelled']);
+      assert.equal((await accounts.get(user.id)).loyaltyPoints, 200, 'overlapping cancels claw the points back once');
+
+      const redemptions = await Promise.allSettled([loyalty.redeem(user, 150), loyalty.redeem(user, 150)]);
+      assert.equal(redemptions.filter((r) => r.status === 'fulfilled').length, 1);
+      assert.equal((await loyalty.summary(await accounts.get(user.id))).balance, 50);
+      assert.equal((await loyalty.summary(user)).transactions.length, 4);
+    });
+
+    test('check reports healthy storage', async () => {
+      assert.deepEqual(await storage.check(), { ok: true });
+    });
+  });
+}
+
+contract('in-memory', async () => {
+  const storage = await createStorage(memoryConfig);
+  return { storage, release: () => storage.close() };
+});
+
+contract('Postgres', async () => {
+  const database = await createScratchDatabase();
+  const storage = await createStorage({ databaseUrl: database.url });
+  return { storage, release: async () => { await storage.close(); await database.drop(); } };
+}, { skip: skipWithoutDatabase });
+
+describe('Postgres only', { skip: skipWithoutDatabase }, () => {
+  test('instances that start together migrate once, and later starts change nothing', async () => {
+    const database = await createScratchDatabase();
+    const messages = [];
+    const logger = { info: (message) => messages.push(message), warn() {} };
+    const storages = await Promise.all([1, 2, 3].map(() => createStorage({ databaseUrl: database.url }, { logger })));
+    assert.deepEqual(messages, ['Database migrations applied'], 'exactly one instance applied them');
+    const { rows } = await database.query('SELECT id FROM $schema.schema_migrations ORDER BY id');
+    assert.deepEqual(rows.map((row) => row.id), MIGRATIONS.map((migration) => migration.id));
+    await Promise.all(storages.map((storage) => storage.close()));
+    await database.drop();
+  });
+
+  test('a database created before the migration table existed is adopted with its data', async () => {
+    const database = await createScratchDatabase();
+    await database.query(`SET search_path = $schema; ${MIGRATIONS[0].sql}`);
+    await database.query("INSERT INTO $schema.accounts (id, email, created_at) VALUES ('old', 'old@example.com', 5)");
+    const storage = await createStorage({ databaseUrl: database.url });
+    assert.equal((await storage.accounts.get('old')).createdAt, 5);
+    await storage.close();
+    await database.drop();
+  });
+
+  test('a transaction that fails leaves nothing behind', async () => {
+    const database = await createScratchDatabase();
+    const storage = await createStorage({ databaseUrl: database.url });
+    await assert.rejects(() => storage.transaction(async (tx) => {
+      await tx.orders.create({ owner: 'user:1', type: 'flights', status: 'confirmed' });
+      throw new Error('later step failed');
+    }), /later step failed/);
+    assert.equal(await storage.orders.count(), 0);
+    await storage.close();
+    assert.equal((await storage.check()).ok, false, 'a closed or unreachable database is reported');
+    await database.drop();
+  });
+
+  test('text Postgres cannot store is a 400, not a server error', async () => {
+    const database = await createScratchDatabase();
+    const storage = await createStorage({ databaseUrl: database.url });
+    await assert.rejects(() => storage.orders.get('a\u0000b'), (err) => err.statusCode === 400);
+    await assert.rejects(() => storage.orders.create({ owner: 'user:1', note: 'a\u0000b' }), (err) => err.statusCode === 400);
+    await storage.close();
+    await database.drop();
+  });
+
+  test('a dropped connection is logged and the next query reconnects', async () => {
+    const database = await createScratchDatabase();
+    const warnings = [];
+    const storage = await createStorage({ databaseUrl: database.url }, { logger: { info() {}, warn: (message) => warnings.push(message) } });
+    await storage.check();
+    await database.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = '$schema'");
+    for (let i = 0; i < 100 && warnings.length === 0; i += 1) await tick();
+    assert.ok(warnings.includes('Database connection lost'));
+    assert.deepEqual(await storage.check(), { ok: true });
+    await storage.close();
+    await database.drop();
+  });
+});
+
+test('a database that cannot be reached stops the start', async () => {
+  await assert.rejects(() => createStorage({ databaseUrl: 'postgres://nobody@127.0.0.1:1/none' }), /The database could not be prepared/);
+});
+
+test('a storage file that cannot be written stops the start', async () => {
+  await assert.rejects(() => createStorage({ accountsFile: '/nonexistent-dir/accounts.jsonl' }), /A storage file could not be used: ENOENT/);
+});

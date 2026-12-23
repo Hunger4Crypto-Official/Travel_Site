@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { writeJsonlAtomic } from './jsonlFile.js';
 
 const DEFAULT_MAX_ENTRIES = 1000;
 const VALID_TYPES = new Set(['flights', 'hotels', 'cars']);
@@ -17,14 +18,22 @@ export class AlertStore {
     this.idFactory = idFactory;
     this.watches = new Map();
     this.lastPersistError = null;
+    this.loadFailed = false;
     this.load();
   }
 
   load() {
     if (!this.filePath || !existsSync(this.filePath)) return;
-    const lines = readFileSync(this.filePath, 'utf8').split('\n');
+    let raw;
+    try {
+      raw = readFileSync(this.filePath, 'utf8');
+    } catch (err) {
+      this.lastPersistError = err.message;
+      this.loadFailed = true;
+      return;
+    }
     const loaded = [];
-    for (const line of lines) {
+    for (const line of raw.split('\n')) {
       if (!line.trim()) continue;
       try {
         const watch = JSON.parse(line);
@@ -116,10 +125,11 @@ export class AlertStore {
   }
 
   persist() {
-    if (!this.filePath) return;
+    // A file that exists but could not be read at startup is never replaced: it
+    // still holds the real records and this store does not.
+    if (!this.filePath || this.loadFailed) return;
     try {
-      const body = [...this.watches.values()].map((watch) => JSON.stringify(watch)).join('\n');
-      writeFileSync(this.filePath, body ? `${body}\n` : '');
+      writeJsonlAtomic(this.filePath, [...this.watches.values()], { flush: false });
       this.lastPersistError = null;
     } catch (err) {
       // Persistence is best-effort; a full disk must never break a mutation.

@@ -1,13 +1,14 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { writeJsonlAtomic } from '../utils/jsonlFile.js';
 
 const DEFAULT_MAX_ENTRIES = 50000;
 
 // Owner-scoped store of booking orders. In-memory Map keyed by id, best-effort
 // JSONL persistence identical in spirit to AccountStore/AlertStore: a failed
 // write records lastPersistError but never breaks the in-memory mutation, and
-// an unreadable file boots an empty store instead of crashing. A Postgres-backed
-// implementation can replace this class behind the same method surface.
+// an unreadable file boots an empty store instead of crashing.
+// src/data/postgresStores.js implements the same method surface over Postgres.
 export class OrderStore {
   constructor({ filePath = null, maxEntries = DEFAULT_MAX_ENTRIES, now = () => Date.now(), idFactory = randomUUID } = {}) {
     this.filePath = filePath;
@@ -16,6 +17,7 @@ export class OrderStore {
     this.idFactory = idFactory;
     this.byId = new Map();
     this.lastPersistError = null;
+    this.loadFailed = false;
     this.load();
   }
 
@@ -26,6 +28,7 @@ export class OrderStore {
       raw = readFileSync(this.filePath, 'utf8');
     } catch (err) {
       this.lastPersistError = err.message;
+      this.loadFailed = true;
       return;
     }
     const loaded = [];
@@ -62,9 +65,11 @@ export class OrderStore {
       .sort((a, b) => b.createdAt - a.createdAt);
   }
 
-  update(id, patch = {}) {
+  // With ifStatus, the update applies only while the order is still in that
+  // status, so of two overlapping changes exactly one takes effect.
+  update(id, patch = {}, { ifStatus = null } = {}) {
     const order = this.byId.get(id);
-    if (!order) return null;
+    if (!order || (ifStatus !== null && order.status !== ifStatus)) return null;
     const { id: ignoredId, createdAt: ignoredCreatedAt, ...safe } = patch;
     void ignoredId;
     void ignoredCreatedAt;
@@ -91,10 +96,11 @@ export class OrderStore {
   }
 
   persist() {
-    if (!this.filePath) return;
+    // A file that exists but could not be read at startup is never replaced: it
+    // still holds the real records and this store does not.
+    if (!this.filePath || this.loadFailed) return;
     try {
-      const body = [...this.byId.values()].map((order) => JSON.stringify(order)).join('\n');
-      writeFileSync(this.filePath, body ? `${body}\n` : '');
+      writeJsonlAtomic(this.filePath, [...this.byId.values()]);
       this.lastPersistError = null;
     } catch (err) {
       this.lastPersistError = err.message;

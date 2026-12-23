@@ -101,44 +101,44 @@ test('handleWebhook fails closed without a secret, and verifies with one', async
   // No secret configured: refuse to apply anything (503), never mutate a member.
   const noSecret = makeBilling();
   await noSecret.service.subscribe(noSecret.user, 'gold');
-  assert.throws(() => noSecret.service.handleWebhook(JSON.stringify({ type: 'customer.subscription.deleted', data: { object: { id: 'sub_gold' } } }), 'sig'), (e) => e.statusCode === 503);
+  await assert.rejects(() => noSecret.service.handleWebhook(JSON.stringify({ type: 'customer.subscription.deleted', data: { object: { id: 'sub_gold' } } }), 'sig'), (e) => e.statusCode === 503);
   assert.equal(noSecret.store.get(noSecret.user.id).tier, 'gold', 'the unauthenticated webhook did not downgrade');
 
   // Secret + invalid signature: 401.
   const bad = makeBilling({ verifyWebhookSignature: () => false }, 'whsec_x');
-  assert.throws(() => bad.service.handleWebhook('{}', 'bad-sig'), (e) => e.statusCode === 401);
+  await assert.rejects(() => bad.service.handleWebhook('{}', 'bad-sig'), (e) => e.statusCode === 401);
 
   // Secret + valid signature: the event is applied.
   const ok = makeBilling({ verifyWebhookSignature: () => true }, 'whsec_x');
   await ok.service.subscribe(ok.user, 'gold');
-  const applied = ok.service.handleWebhook(JSON.stringify({ type: 'customer.subscription.deleted', data: { object: { id: 'sub_gold' } } }), 'good-sig');
+  const applied = await ok.service.handleWebhook(JSON.stringify({ type: 'customer.subscription.deleted', data: { object: { id: 'sub_gold' } } }), 'good-sig');
   assert.equal(applied.action, 'downgraded');
   assert.equal(ok.store.get(ok.user.id).tier, 'free');
 });
 
-test('handleWebhook surfaces a malformed payload as 400 (once past signature checks)', () => {
+test('handleWebhook surfaces a malformed payload as 400 (once past signature checks)', async () => {
   const { service } = makeBilling({ verifyWebhookSignature: () => true }, 'whsec_x');
-  assert.throws(() => service.handleWebhook('not json', 'sig'), (e) => e.statusCode === 400);
+  await assert.rejects(() => service.handleWebhook('not json', 'sig'), (e) => e.statusCode === 400);
 });
 
 test('applyEvent covers every branch', async () => {
   const { service, store, user } = makeBilling();
   await service.subscribe(user, 'gold');
 
-  assert.deepEqual(service.applyEvent({ type: 'customer.subscription.deleted', data: {} }).reason, 'no subscription id');
-  assert.deepEqual(service.applyEvent({ type: 'customer.subscription.deleted', data: { object: { id: 'sub_nomatch' } } }).reason, 'no matching member');
+  assert.deepEqual((await service.applyEvent({ type: 'customer.subscription.deleted', data: {} })).reason, 'no subscription id');
+  assert.deepEqual((await service.applyEvent({ type: 'customer.subscription.deleted', data: { object: { id: 'sub_nomatch' } } })).reason, 'no matching member');
 
-  const updated = service.applyEvent({ type: 'customer.subscription.updated', data: { object: { id: 'sub_gold', status: 'past_due' } } });
+  const updated = await service.applyEvent({ type: 'customer.subscription.updated', data: { object: { id: 'sub_gold', status: 'past_due' } } });
   assert.equal(updated.action, 'status-synced');
   assert.equal(store.get(user.id).subscriptionStatus, 'past_due');
 
   // updated without a status keeps the current one (?? fallback).
-  service.applyEvent({ type: 'customer.subscription.updated', data: { object: { id: 'sub_gold' } } });
+  await service.applyEvent({ type: 'customer.subscription.updated', data: { object: { id: 'sub_gold' } } });
   assert.equal(store.get(user.id).subscriptionStatus, 'past_due');
 
-  assert.equal(service.applyEvent({ type: 'invoice.paid', data: { object: { id: 'sub_gold' } } }).reason, 'ignored event type');
+  assert.equal((await service.applyEvent({ type: 'invoice.paid', data: { object: { id: 'sub_gold' } } })).reason, 'ignored event type');
 
-  const deleted = service.applyEvent({ type: 'customer.subscription.deleted', data: { object: { id: 'sub_gold' } } });
+  const deleted = await service.applyEvent({ type: 'customer.subscription.deleted', data: { object: { id: 'sub_gold' } } });
   assert.equal(deleted.action, 'downgraded');
   assert.equal(store.get(user.id).tier, 'free');
 });

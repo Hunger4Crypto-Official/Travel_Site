@@ -11,7 +11,7 @@
     "coverage": "node --test --experimental-test-coverage",
     "smoke:live": "node scripts/liveSmoke.js",
     "vapid:keys": "node scripts/generateVapidKeys.js",
-    "lint": "find . -path ./node_modules -prune -o -name \"*.js\" -print | xargs -r -n 1 node --check",
+    "lint": "eslint --max-warnings 0",
     "check": "npm run lint && npm test"
   },
   "engines": {
@@ -29,6 +29,9 @@
     "pg": "^8.23.1"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
     "playwright": "1.63.0"
   }
 }

@@ -235,7 +235,7 @@ test('accounts.update returns null when no row matched', async () => {
 });
 
 test('accounts.count returns the integer count', async () => {
-  const { query, stores } = makeStores((sql) => {
+  const { stores } = makeStores((sql) => {
     assert.match(sql, /SELECT COUNT\(\*\)::int AS count FROM accounts/);
     return { rows: [{ count: 7 }] };
   });

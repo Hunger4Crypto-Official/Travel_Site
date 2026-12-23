@@ -236,7 +236,7 @@ test('the plan card reflects what can be bought and what is owed', () => {
 test('cancelling a membership asks first and says what is lost', async () => {
   const sent = [];
   const { app, body } = loadApp({ fetch: async (path) => { sent.push(path); return jsonResponse(500, {}); } });
-  app.openCancelPlan(billing());
+  app.openCancelPlan();
   assert.deepEqual(sent, []);
   assert.match(body.text, /ends right away.*not refunded/);
   const button = body.find(/Cancel membership now/);

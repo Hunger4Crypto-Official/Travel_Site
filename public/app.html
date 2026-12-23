@@ -159,7 +159,7 @@ function el(html){ const t=document.createElement('template'); t.innerHTML=html.
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function money(p){ if(!p||p.total==null) return 'n/a'; return (p.currency||'USD')+' '+Number(p.total).toLocaleString(undefined,{maximumFractionDigits:2}); }
 function isoAhead(d){ return new Date(Date.now()+d*86400000).toISOString().slice(0,10); }
-function day(iso){ try{ return new Date(iso+'T12:00:00Z').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}); }catch(e){ return iso; } }
+function day(iso){ try{ return new Date(iso+'T12:00:00Z').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}); }catch{ return iso; } }
 function days(from,to){ return [from,to].filter((d,i,all)=>d&&all.indexOf(d)===i).map(day).join(' to '); }
 function q(id){ const e=document.getElementById(id); return e?e.value.trim():''; }
 function clear(v){ v.innerHTML=''; return v; }
@@ -183,8 +183,8 @@ async function api(path, opts){
   if(opts.key) init.headers['idempotency-key']=opts.key;
   if(opts.keepalive) init.keepalive=true;
   if(opts.body!==undefined){ init.headers['content-type']='application/json'; init.body=JSON.stringify(opts.body); }
-  let res; try{ res=await fetch(path, init); }catch(e){ throw Object.assign(new Error('No connection. Check your network and try again.'),{offline:true}); }
-  let json=null; try{ json=await res.json(); }catch(e){}
+  let res; try{ res=await fetch(path, init); }catch{ throw Object.assign(new Error('No connection. Check your network and try again.'),{offline:true}); }
+  let json=null; try{ json=await res.json(); }catch{}
   if(!res.ok){ const m=json&&json.error&&json.error.message?json.error.message:('Request failed ('+res.status+')'); const err=new Error(m); err.status=res.status; throw err; }
   return json?json.data:null;
 }
@@ -279,7 +279,7 @@ async function boot(){
     api('/v1/concierge').catch(e=>{ if(e.status===404){ state.conciergeOff=true; document.getElementById('tab-concierge').style.display='none'; } })
   ]);
   if('serviceWorker' in navigator){ navigator.serviceWorker.register('/sw.js').catch(()=>{}); }
-  try{ localStorage.removeItem('tc.concierge.last'); }catch(e){} // from an earlier version
+  try{ localStorage.removeItem('tc.concierge.last'); }catch{} // from an earlier version
   // Back from the payment page.
   const billing=new URLSearchParams(location.search).get('billing');
   if(billing) history.replaceState(null,'',location.pathname+'#account');
@@ -527,14 +527,14 @@ async function cancelTrip(o,quote){
 // Briefings are kept on this device so that they open without a connection. This
 // is the only copy: the service worker does not store them.
 const SAVED_KEY='tc.briefings', MAX_SAVED=10;
-function savedBriefings(){ try{ const list=JSON.parse(localStorage.getItem(SAVED_KEY)); return Array.isArray(list)?list:[]; }catch(e){ return []; } }
+function savedBriefings(){ try{ const list=JSON.parse(localStorage.getItem(SAVED_KEY)); return Array.isArray(list)?list:[]; }catch{ return []; } }
 function sameTrip(a,b){ return a.city.toLowerCase()===b.city.toLowerCase()&&(a.from||'')===(b.from||'')&&(a.to||'')===(b.to||''); }
 function saveBriefing(ask,data){
   const same=s=>sameTrip(s.ask,ask)&&(s.ask.category||'see')===(ask.category||'see');
   const list=[{ask:ask,data:data,savedAt:Date.now()}].concat(savedBriefings().filter(s=>!same(s))).slice(0,MAX_SAVED);
-  try{ localStorage.setItem(SAVED_KEY,JSON.stringify(list)); }catch(e){}
+  try{ localStorage.setItem(SAVED_KEY,JSON.stringify(list)); }catch{}
 }
-function forgetBriefings(){ try{ localStorage.removeItem(SAVED_KEY); }catch(e){} }
+function forgetBriefings(){ try{ localStorage.removeItem(SAVED_KEY); }catch{} }
 // The closest saved copy: the same category if there is one, else any for that trip or town.
 function savedFor(ask){
   const list=savedBriefings().filter(s=>s.ask.city.toLowerCase()===ask.city.toLowerCase()&&(!ask.place||s.ask.place===ask.place));
@@ -558,7 +558,7 @@ async function saveSoonBriefings(orders){
   for(const o of soon){
     const ask=askFor(o.trip), saved=savedFor(ask);
     if(saved&&sameTrip(saved.ask,ask)&&Date.now()-saved.savedAt<86400000) continue;
-    try{ saveBriefing(ask,await api('/v1/concierge?'+new URLSearchParams(ask))); }catch(e){ return; }
+    try{ saveBriefing(ask,await api('/v1/concierge?'+new URLSearchParams(ask))); }catch{ return; }
   }
 }
 
@@ -575,8 +575,8 @@ function wxIcon(desc){
   if(d.indexOf('clear')>=0) return '☀️';
   return '🌡️';
 }
-function weekday(iso){ try{ return new Date(iso+'T12:00:00Z').toLocaleDateString(undefined,{weekday:'short',day:'numeric',timeZone:'UTC'}); }catch(e){ return iso; } }
-function dateAt(timezone){ try{ return new Intl.DateTimeFormat('sv-SE',{timeZone:timezone||'UTC'}).format(new Date()); }catch(e){ return isoAhead(0); } }
+function weekday(iso){ try{ return new Date(iso+'T12:00:00Z').toLocaleDateString(undefined,{weekday:'short',day:'numeric',timeZone:'UTC'}); }catch{ return iso; } }
+function dateAt(timezone){ try{ return new Intl.DateTimeFormat('sv-SE',{timeZone:timezone||'UTC'}).format(new Date()); }catch{ return isoAhead(0); } }
 const PLACE_TITLES={see:'Things to see', eat:'Places to eat', cafe:'Cafes nearby', drink:'Bars and pubs', park:'Parks and green space'};
 function renderConcierge(v,params){
   const ask=Object.fromEntries(['city','place','from','to','category'].filter(k=>params&&params.get(k)).map(k=>[k,params.get(k)]));
@@ -777,7 +777,7 @@ function renderPlans(box,b){
     else if(!unpaid) line.appendChild(button((held?'Switch to ':'Choose ')+esc(p.name),'ghost',()=>openPlan(p,b)));
     box.appendChild(line);
   });
-  if(held) box.appendChild(button('Cancel membership','danger',()=>openCancelPlan(b)));
+  if(held) box.appendChild(button('Cancel membership','danger',()=>openCancelPlan()));
 }
 // Price, renewal, and how to cancel are stated right above the button that agrees to them.
 function openPlan(p,b){
@@ -792,7 +792,7 @@ function openPlan(p,b){
   const ok=button(label,'',async()=>{ ok.disabled=true; if(await subscribe(p.id)) dialog.close(); else ok.disabled=false; });
   sheet.appendChild(ok); sheet.appendChild(button('Not now','ghost',()=>dialog.close()));
 }
-function openCancelPlan(b){
+function openCancelPlan(){
   const {dialog,sheet}=openSheet('Cancel your membership?');
   sheet.appendChild(sub('Your paid plan ends right away and you are not charged again. The month already paid is not refunded. Your account, trips, and points stay.'));
   const ok=button('Cancel membership now','danger',async()=>{ ok.disabled=true; if(await cancelSub()) dialog.close(); else ok.disabled=false; });
@@ -817,7 +817,7 @@ async function awaitPlan(){
   const before=state.me&&state.me.tier; toast('Waiting for the payment to be confirmed...');
   for(let i=0;i<10;i++){
     await new Promise(r=>setTimeout(r,3000));
-    let m; try{ m=await api('/v1/me'); }catch(e){ continue; }
+    let m; try{ m=await api('/v1/me'); }catch{ continue; }
     if(m.tier!==before){ state.me=m; toast('You are now a '+m.tierName+' member'); if(state.view==='account') render(); else setTabs(); return; }
   }
   toast('The payment is not confirmed yet. Your plan updates here as soon as it is.');
@@ -833,7 +833,7 @@ async function createWatch(){
   const currency=(live&&live.price.currency)||'USD';
   let pushKey=null;
   if('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && Notification.permission!=='denied'){
-    try{ pushKey=(await api('/v1/alerts')).pushPublicKey; }catch(e){}
+    try{ pushKey=(await api('/v1/alerts')).pushPublicKey; }catch{}
   }
   const {dialog,sheet}=openSheet('Watch this price');
   sheet.appendChild(sub(live?'Lowest now: '+esc(money(live.price)):'These are demo prices. The watch starts working once a live source covers this search.',''));
@@ -855,7 +855,7 @@ async function pushEndpoint(key){
   const push=(await navigator.serviceWorker.ready).pushManager;
   const subscribe=()=>push.subscribe({userVisibleOnly:true, applicationServerKey:key});
   try{ return (await subscribe()).endpoint; }
-  catch(e){
+  catch{
     // A subscription made with an earlier server key has to go first.
     const old=await push.getSubscription(); if(!old) throw new Error('This browser could not turn on notifications. Untick the box to save the watch without them.');
     await old.unsubscribe(); return (await subscribe()).endpoint;

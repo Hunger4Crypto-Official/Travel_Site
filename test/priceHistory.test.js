@@ -85,7 +85,7 @@ test('latestFor returns the newest entry for a key regardless of currency', () =
 test('persists to a JSONL file and reloads it, skipping malformed lines', () => {
   const dir = mkdtempSync(join(tmpdir(), 'price-history-'));
   const file = join(dir, 'history.jsonl');
-  let clock = 5;
+  const clock = 5;
 
   const store = new PriceHistoryStore({ filePath: file, now: () => clock });
   store.record({ type: 'flights', key: 'LAX-JFK', currency: 'USD', total: 100, provider: 'a' });

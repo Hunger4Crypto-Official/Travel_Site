@@ -30,5 +30,6 @@ docker-compose.yml
 # server publishes at /openapi.yaml
 test
 browser
+eslint.config.js
 docs
 !docs/openapi.yaml

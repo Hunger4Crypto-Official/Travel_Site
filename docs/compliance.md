@@ -60,10 +60,12 @@ Booking inside the club is not open yet: production refuses it (`503`) and sends
 provider's own site, so no traveler is ever shown a simulated confirmation as a real one. The rest of
 this section describes the model for when it opens.
 
-The club uses a **managed-booking** model: the aggregator (Duffel for flights, a bedbank such as
-Hotelbeds for hotels) is the merchant of record for the trip and carries ticketing, refund, and the
-bulk of PCI liability. For membership subscriptions the club itself is the seller and **Stripe**
-processes the payment: cards are entered on Stripe's page, never through or into our storage.
+The club uses a **managed-booking** model: a supplier (Duffel for flights, a bedbank such as Hotelbeds
+for hotels) issues the ticket or voucher. As the adapters are written, that is paid from the club's
+prepaid balance or at net rates, so the club charges the traveler, answers for the refund, and **is the
+seller**. Settle this with counsel first; `docs/going-live.md` lists what depends on it. The club is
+also the seller of membership subscriptions, and **Stripe** processes the payment: cards are entered on
+Stripe's page, never through or into our storage.
 
 - We store **no card numbers.** What we do store about members is listed in section 10.
 - Webhooks are always signature-verified (HMAC-SHA256 over the raw body with a timestamp tolerance).
@@ -75,8 +77,8 @@ processes the payment: cards are entered on Stripe's page, never through or into
 - Real membership charges are refused until `docs/going-live.md` is complete, even with live keys set.
 - **Before going live** you must still complete the applicable Stripe SAQ, confirm your merchant
   agreements, and check **Seller of Travel** registration (California, Florida, Washington, Hawaii
-  and others require it for sellers of travel). The managed-booking model reduces but does not by
-  itself eliminate these obligations.
+  and others require it for sellers of travel). Being the seller, the club cannot rely on a supplier's
+  registration.
 
 ## 6. AI is assistive only
 
@@ -125,9 +127,9 @@ A follow-up pass then closed the remaining residuals:
 - **Sandbox tier lockout.** In production neither the sandbox gateway nor a Stripe test key can grant a
   paid tier (`503`), and with any Stripe key a tier follows only from a paid subscription.
 
-The single item that still needs external infrastructure is **email-verification-based
-non-enumeration** (signup currently reveals whether an email is registered); it is mitigated by rate
-limiting and requires an email provider to fully close.
+One item remains open: **email-verification-based non-enumeration** (signup currently reveals whether an
+email is registered). Rate limiting mitigates it; closing it means confirming every address by email,
+which is not built.
 
 A subsequent production-readiness pass then hardened the operational surface:
 
@@ -136,16 +138,17 @@ A subsequent production-readiness pass then hardened the operational surface:
   response (`Idempotent-Replay: true`) and a simultaneous duplicate is refused (`409`). Requests
   without a key, from other API clients, are not de-duplicated. Stored responses can contain the
   booking's passenger names and contact, and are deleted within about a day.
-- **Immutable audit trail.** Signups, logins, logouts, subscription changes, and order
-  create/cancel are recorded to an append-only log that redacts secret-like fields.
+- **Audit trail.** Signups, logins, logouts, subscription changes, data exports, account deletions, and
+  order create/cancel are recorded to a log that redacts secret-like fields. The app never changes an
+  entry, but it keeps only the newest `AUDIT_LOG_MAX_ENTRIES`: ship the file elsewhere if you need more.
 - **Un-spoofable client identity.** Rate-limit keys are derived from the socket address by default;
   `X-Forwarded-For` is trusted only when `TRUST_PROXY_HOPS` is set to the real proxy depth, so a
   client cannot rotate a forged header to escape a limit.
 - **Fail-fast configuration.** In production the server refuses to boot with a missing session or
   offer-signing secret, a short secret, live Stripe without a webhook secret, or a wildcard CORS
   origin while cookie sessions are enabled.
-- **Single-writer background sweep.** The price-alert sweep runs only on the elected leader
-  (`ALERTS_SWEEP_LEADER`) so a horizontally-scaled deployment does not fire duplicate notifications.
+- **Single-writer background sweep.** With `ALERTS_SWEEP_LEADER=false` on every instance but one, a
+  horizontally-scaled deployment does not fire duplicate notifications. There is no automatic election.
 - **Prometheus metrics.** `GET /metrics` content-negotiates a Prometheus text exposition
   (`Accept: text/plain` or `?format=prometheus`) alongside the JSON snapshot.
 - **Durable transactional storage.** With `DATABASE_URL` set, accounts, orders, and loyalty are

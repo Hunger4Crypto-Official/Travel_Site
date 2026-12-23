@@ -2,14 +2,16 @@
 
 **THE** stands for **Travel Happier Everywhere**.
 
-THE Travel Club is a travel aggregation engine that connects flight, hotel, car, airport, routing, and aviation data providers behind one consistent API. The verticals that need no credentials are already wired to **real** data sources; the demo provider covers the verticals that still require paid provider contracts, so the backend works end to end today.
+THE Travel Club is a travel aggregation engine that connects flight, hotel, car, airport, and flight-tracking data providers behind one consistent API, with a member web app on top. Airport information and flight tracking need no credentials and use **real** data sources. Flights, hotels, and cars show labeled sample offers until a provider key is set.
+
+**Status.** Searching, provider links, accounts, price watches, and trip briefings work. Booking and paying inside the club, paid memberships, and redeeming points are **not open**, and production refuses them whatever keys are set: [docs/going-live.md](docs/going-live.md) lists what each still needs.
 
 ## What this engine does today
 
 - Exposes HTTP endpoints for flights, hotels, cars, airport info, and flight tracking.
 - Returns **real airport information** for IATA/ICAO codes from a bundled public dataset (no API key, no network).
 - Returns **real live flight positions** from the OpenSky Network public REST API (no API key required). It is for non-commercial use, so production uses adsb.lol alone unless you enable OpenSky.
-- Falls back to a demo provider for flights, hotels, and cars until those paid provider APIs are connected.
+- Falls back to a demo provider for flights, hotels, and cars until those paid provider APIs are connected. Its offers are labeled, and in production they cannot be booked.
 - Aggregates matching providers for a requested travel vertical.
 - Validates required search parameters before touching provider quota.
 - Normalizes offers into one response shape with optional affiliate metadata.
@@ -100,11 +102,10 @@ key (API keys remain for programmatic clients and the ops-only `/ready` and `/me
 
 ## Managed booking
 
-Search finds the lowest price; booking closes the loop. `POST /v1/orders` books a selected offer
-through an aggregator that is the merchant of record (Duffel for flights, a bedbank such as
-Hotelbeds for hotels), so the club owns the member relationship without taking on card processing
-or ticketing liability directly. Orders are owner-scoped: `GET /v1/orders` lists yours,
-`GET /v1/orders/<id>` fetches one. Cancelling takes two steps: `POST /v1/orders/<id>/cancellation`
+`POST /v1/orders` is built to book a selected offer through a supplier (Duffel for flights, a bedbank
+such as Hotelbeds for hotels). It makes no real bookings yet. Once it does, the club charges the
+traveler and answers for the refund, so it is the seller; `docs/going-live.md` covers what that takes.
+Orders are owner-scoped: `GET /v1/orders` lists yours, and `GET /v1/orders/<id>` fetches one. Cancelling takes two steps: `POST /v1/orders/<id>/cancellation`
 quotes the refund and changes nothing, then `DELETE /v1/orders/<id>?quote=<quote>` cancels.
 
 - **Order lifecycle:** `pending -> confirmed` on a successful booking, `failed` (persisted and
@@ -237,16 +238,17 @@ money-handling service needs:
   that the outcome is unknown instead of acting again. Keys last a day, survive a restart, are shared
   by every instance on the same database, and are passed on to Stripe. A request without a key is
   not de-duplicated.
-- **Immutable audit trail.** Signups, logins, subscription changes, and order create/cancel are
-  recorded to an append-only log (`AUDIT_LOG_FILE`) that redacts secret-like fields.
+- **Audit trail.** Signups, logins, subscription changes, data exports, account deletions, and order
+  create/cancel are recorded to a log (`AUDIT_LOG_FILE`) that redacts secret-like fields. The app never
+  changes an entry, but it keeps only the newest `AUDIT_LOG_MAX_ENTRIES`.
 - **Un-spoofable rate-limit identity.** `X-Forwarded-For` is ignored unless `TRUST_PROXY_HOPS` is set
   to the real reverse-proxy depth, so the socket address (which a client cannot forge) is the key.
 - **Two sign-in limits.** One per client address, and one per account (`LOGIN_FAILURE_LIMIT` wrong
   passwords, then one try per minute) that holds even when guesses come from many addresses.
 - **Fail-fast config.** In production the server refuses to boot without a session/offer secret, with
   a too-short secret, with live Stripe but no webhook secret, or with wildcard CORS plus cookies.
-- **Leader-only sweep.** The background alert sweep runs only on the elected leader
-  (`ALERTS_SWEEP_LEADER`) so scaled deployments do not send duplicate notifications.
+- **One alert sweep.** Set `ALERTS_SWEEP_LEADER=false` on every instance but one, so that scaled
+  deployments do not send duplicate notifications. Instances do not elect a leader themselves.
 - **Prometheus metrics.** `GET /metrics` serves a Prometheus text exposition on
   `Accept: text/plain` or `?format=prometheus`, and JSON otherwise.
 - **Durable storage.** With `DATABASE_URL` set, accounts, orders, and loyalty are stored in Postgres
@@ -291,8 +293,8 @@ The engine ships its own zero-dependency UI, served straight from `public/` with
 
 - **`/app`** (also what browsers get at `/` via content negotiation): a mobile-first, cinematic
   progressive web app (installable, offline shell via a service worker, safe-area aware, bottom tab
-  bar). It carries the full member journey: search flights/hotels/cars with all-in prices, a
-  round trips and parties of up to 8, "Book on <site>" links to the seller, a
+  bar). It carries the full member journey: search flights/hotels/cars with all-in prices,
+  round trips, and parties of up to 8, "Book on <site>" links to the seller, a
   touch-first booking sheet that shows the trip total and the tier-aware service fee before you
   confirm, a booking confirmation with points earned, a Trips tab (view and cancel orders), and an
   Account tab (membership plans with price and terms, loyalty balance, price watches, data download,
@@ -346,6 +348,10 @@ POST   /v1/billing/cancel                        # cancel and downgrade to free
 POST   /v1/billing/webhook                       # gateway events (signature-verified)
 GET    /v1/loyalty                               # your points balance and history
 POST   /v1/loyalty/redeem                        # not open yet (503)
+GET    /v1/assistant                             # whether the search assistant is on (404 when off)
+POST   /v1/assistant/parse   {"text":"cheap flight from LA to New York in May"}
+GET /v1/holidays?country=US&year=2027            # public holidays
+GET /v1/concierge?city=Lisbon                    # trip briefing
 GET /v1/airport/info?code=LAX
 GET /v1/flights/live?icao24=4b1814
 ```
@@ -416,69 +422,40 @@ details }, "meta": { requestId, version } }`.
 ## Project structure
 
 ```text
-docs/
-  enterprise-readiness.md
-  openapi.yaml
-scripts/
-  liveSmoke.js              # prove provider mappings against the real APIs
+server.js                   # reads the settings, wires everything together, and listens
+public/                     # web app (app.html), console (admin.html), privacy, terms, service worker
+docs/                       # API contract (openapi.yaml), runbook, going live, compliance, research
+scripts/                    # live provider check, server check, VAPID key generator
 src/
-  config/
-    brand.js
-    dotenv.js               # zero-dependency .env loader
-    env.js                  # single source of truth for configuration
-  data/
-    migrations.js           # ordered Postgres schema changes
-    postgresClient.js       # connection pool (the only module that imports pg)
-    postgresStores.js       # accounts, orders, and ledger over Postgres
-    storage.js              # picks Postgres, JSONL files, or memory from config
-  engine/
-    dedupe.js               # cross-provider offer de-duplication
-    normalizers.js          # all-in price model + offer shape
-    providerCircuitBreaker.js
-    queryValidation.js
-    ranking.js
-    travelEngine.js
-  observability/
-    logger.js
-    metrics.js
-  providers/
-    adsbProvider.js         # adsb.lol / airplanes.live (no key)
-    aeroDataBoxProvider.js  # RapidAPI airport enrichment
-    airportInfoProvider.js  # bundled IATA/ICAO dataset (offline)
-    baseProvider.js
-    bookingComProvider.js   # RapidAPI Booking.com hotels
-    data/airports.js
-    hotelbedsProvider.js
-    index.js                # registry; key-gated registration
-    mockProvider.js         # demo data, auto-excluded per real vertical
-    openSkyProvider.js
-    skyScrapperProvider.js  # RapidAPI live Skyscanner flight prices
-    travelpayoutsProvider.js
-  routes/
-    router.js
-  utils/
-    cache.js
-    currency.js             # Frankfurter-backed conversion
-    formatter.js
-    geo.js                  # city name -> location code
-    http.js
-    httpClient.js           # audited outbound HTTP chokepoint
-    priceHistory.js         # price memory: recording + vs-average stats
-    rateLimit.js            # per-client token buckets
-server.js
+  accounts/                 # sign-up, sessions, tiers, data export and deletion
+  assistant/                # optional search assistant (local Ollama)
+  billing/                  # Stripe subscriptions and webhooks
+  booking/                  # orders, offer signatures, Duffel and bedbank adapters
+  config/                   # settings (env.js), production checks (validate.js), .env loader
+  data/                     # Postgres stores and migrations; storage.js picks Postgres, files, or memory
+  engine/                   # search: validation, prices, de-duplication, ranking, budgets, circuit breaker
+  enrichment/               # weather, places, guides, holidays, and the concierge that combines them
+  loyalty/                  # points and their ledger
+  observability/            # logs, metrics, audit log
+  providers/                # one module per travel source; index.js registers those with keys
+  routes/router.js          # every HTTP route
+  utils/                    # outbound HTTP, cache, rate limits, currency, watches, push, mail
 browser/                    # member app tests in Chromium
-test/                       # unit, contract (fixtures/), and router tests
-.env.example                # every supported variable, documented
+test/                       # unit, contract (fixtures/), storage, and whole-server tests
+.env.example                # every supported setting, documented
 ```
 
 ## Installation
 
+Node.js 22 or newer; the image and CI use Node.js 24.
+
 ```bash
-npm install
+npm ci
 ```
 
 The only runtime dependency is [`pg`](https://node-postgres.com), the Postgres driver, and it is
-loaded only when `DATABASE_URL` is set. Everything else uses Node.js built-in modules.
+loaded only when `DATABASE_URL` is set. Everything else uses Node.js built-in modules. ESLint and
+Playwright are development tools and are not in the image.
 
 ## Run locally
 
@@ -501,17 +478,28 @@ npm test            # unit + contract tests
 TEST_DATABASE_URL=postgres://user:password@127.0.0.1:5432/scratch npm test
 npm run coverage    # tests with line/branch coverage
 npm run test:browser   # the member app in Chromium; run `npx playwright install chromium` once first
-npm run lint
+npm run lint        # ESLint, including the scripts inside public/*.html
 npm run check       # lint + test
 npm run smoke:live  # hit configured real providers once (needs keys + egress)
+node scripts/smokeServer.js http://127.0.0.1:3000   # check a running server, malformed requests included
 ```
+
+`npm test` also starts `server.js` in processes of its own, and `test/docs.test.js` compares this file,
+`docs/openapi.yaml`, `.env.example`, and `docker-compose.yml` with the code.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on pull requests and on `main`: lint and tests with a
+Postgres on Node.js 22 and 24, the member app in Chromium, the image built and checked together with
+Postgres, and `npm audit`.
 
 ## Enterprise operations
 
 - `docs/openapi.yaml` contains the API contract for versioned `/v1` endpoints.
+- `docs/deployment.md` is the runbook: settings, proxy, storage, backups, updates, and rollback.
+- `docs/going-live.md` lists what bookings, paid memberships, and points still need.
+- `docs/compliance.md` covers pricing and cancellation rules, source terms, and the personal data held.
 - `docs/enterprise-readiness.md` documents security, operations, provider onboarding, and ranking governance.
 - Runtime configuration is centralized in `src/config/env.js`.
-- Use `API_KEYS`, `REQUIRE_API_KEY=true`, and `ALLOWED_ORIGINS` in shared environments.
+- Set `ALLOWED_ORIGINS`, and `API_KEYS` unless visitors should be able to search without signing in.
 - `/health` is public liveness; `/ready` and `/metrics` are diagnostics and should be protected.
 
 ## Security hardening
@@ -533,8 +521,9 @@ DoS/resource-exhaustion, error-leakage, correctness). Notable protections:
 
 Two items are deployment choices rather than code defects:
 
-- `/ready` and `/metrics` are open when no `API_KEYS` are configured (keyless local dev). Set
-  `API_KEYS` (and optionally `REQUIRE_API_KEY=true`) in shared/production environments to gate them.
+- `/ready` and `/metrics` are open when no `API_KEYS` are configured. Setting `API_KEYS` closes them, and
+  in production it also closes search to visitors who are neither signed in nor hold a key. To keep a
+  public search open, leave `API_KEYS` unset and block both paths at the proxy.
 - Ranking compares prices numerically. When providers can return **mixed currencies**, enable
   `CURRENCY_CONVERSION_ENABLED=true` (+ `BASE_CURRENCY`) so every offer is normalized to one
   currency before ranking.
@@ -560,8 +549,10 @@ enforces per-provider timeouts and a response-size ceiling.
 | AeroDataBox (RapidAPI) | airports | `AERODATABOX_RAPIDAPI_KEY` or `RAPIDAPI_KEY` | Live airport detail enrichment. |
 | Travelpayouts Data API | flights | `TRAVELPAYOUTS_TOKEN` (`TRAVELPAYOUTS_MARKER`) | Cached cheapest fares (7-day cache). |
 
-Every priced offer now carries a `deepLink` (the booking handoff), with the affiliate marker
-appended when one is configured, so a compared price is actually bookable. `RAPIDAPI_KEY` is a
+Offers from Travelpayouts, Sky-Scrapper, and Booking.com carry a `deepLink` to the seller, and car
+offers do when the source sends one. Hotelbeds has no public page to link to. The Travelpayouts marker
+earns the commission on its links; `DEMO_AFFILIATE_ID`, despite its name, is added to the Booking.com
+and Skyscanner links. `RAPIDAPI_KEY` is a
 shared fallback: one RapidAPI key unlocks every RapidAPI-hosted provider your account is subscribed
 to (Sky-Scrapper, Booking.com, Booking.com cars, AeroDataBox). With Sky-Scrapper + Travelpayouts
 configured, flights become a genuine multi-provider price race (live vs cached); with Booking.com +
@@ -574,7 +565,8 @@ Hotelbeds, hotels do too; and cars stop being demo-only.
 ⚠️ **Network egress:** every external host (`opensky-network.org`, `api.adsb.lol`,
 `api.airplanes.live`, `api.test.hotelbeds.com`, `aerodatabox.p.rapidapi.com`,
 `sky-scrapper.p.rapidapi.com`, `booking-com15.p.rapidapi.com`,
-`api.travelpayouts.com`, `api.frankfurter.app`) must be allowed by the environment's network
+`api.travelpayouts.com`, `api.frankfurter.app`, and the assistant, concierge, Stripe, Resend, and push
+hosts of the features you turn on) must be allowed by the environment's network
 policy. When a host is blocked or a provider fails, the engine isolates it (circuit breaker +
 timeout), reports it as `error`, and still returns offers from the providers that succeeded.
 
@@ -590,7 +582,6 @@ timeout), reports it as `error`, and still returns offers from the providers tha
 
 The engine is structured to support revenue features later:
 
-- Affiliate or partner deep links on each offer.
 - Sponsored placements with clear disclosure.
 - Premium price alerts.
 - B2B API tiers for other travel apps.

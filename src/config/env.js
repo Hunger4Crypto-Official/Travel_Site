@@ -114,7 +114,7 @@ export function loadConfig(env = process.env) {
     // their account. The default is 7 years.
     orderRetentionDays: values.ORDER_RETENTION_DAYS,
 
-    // Managed booking (/v1/orders): aggregators are the merchant of record.
+    // Managed booking (/v1/orders) through the suppliers below.
     bookingEnabled: env.BOOKING_ENABLED !== 'false',
     ordersFile: env.ORDERS_FILE || null,
     // Remembers keyed requests, so a retry after a restart is still recognized.

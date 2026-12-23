@@ -516,8 +516,8 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
       return ok(200, engine.recordClick(await readJsonBody(req)), { principal });
     }
 
-    // Managed booking. Owner-scoped orders; aggregators are the merchant of
-    // record. /v1/orders is the collection, /v1/orders/<id> a single order, and
+    // Managed booking through suppliers, with owner-scoped orders. /v1/orders is
+    // the collection, /v1/orders/<id> a single order, and
     // POST /v1/orders/<id>/cancellation quotes the refund before a DELETE.
     if (pathname === '/v1/orders' || pathname.startsWith('/v1/orders/')) {
       if (!bookingService) return fail(404, 'Booking is not enabled on this deployment', { path: pathname });
@@ -627,7 +627,7 @@ function serviceIndex(brand, now = Date.now()) {
       billing: '/v1/billing',
       loyalty: '/v1/loyalty',
       assistant: '/v1/assistant',
-      holidays: '/v1/holidays?country=US&year=2026',
+      holidays: `/v1/holidays?country=US&year=${depart.slice(0, 4)}`,
       concierge: '/v1/concierge?city=Lisbon',
       airport: '/v1/airport/info?code=LAX',
       tracking: '/v1/flights/live?icao24=4b1814'

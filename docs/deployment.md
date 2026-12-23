@@ -1,10 +1,10 @@
 # Deployment Runbook
 
 Production operations guide for THE Travel Club API server. The app is a
-Node.js 22 ESM HTTP server whose only runtime dependency is the Postgres
-driver. In development it boots with nothing configured. With
-`NODE_ENV=production` it refuses to start until the secrets and the storage
-below are set.
+Node.js ESM HTTP server (Node.js 24 in the image, 22 or newer elsewhere) whose
+only runtime dependency is the Postgres driver. In development it boots with
+nothing configured. With `NODE_ENV=production` it refuses to start until the
+secrets and the storage below are set.
 
 ## 1. Required environment and secrets
 
@@ -28,7 +28,7 @@ which invalidates sessions and in-flight offers on every restart.
 | `OPEN_METEO_API_KEY` | Paid Open-Meteo plan. Without it the concierge is off in production; see section 9 of `docs/compliance.md`. |
 | `OUTBOUND_USER_AGENT` | How requests to outside sources identify this deployment. Set it to a name and a contact address you read. |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Browser notifications for price watches. Create the pair once with `npm run vapid:keys`. Without them, reached targets only show in the app. |
-| `API_KEYS` | Comma-separated consumer/ops API keys. Presence enables required auth automatically in production. |
+| `API_KEYS` | Comma-separated consumer/ops API keys. They close `/ready` and `/metrics`, and in production also search for visitors who are not signed in. For a public search, leave this unset and block `/ready`, `/metrics`, and `/admin` at the proxy. |
 | `ALLOWED_ORIGINS` | Explicit CORS allowlist. Use concrete origins (`https://app.example.com`), never `*`. |
 | `TRUST_PROXY_HOPS` | Number of trusted proxy hops in front of the app. Controls how X-Forwarded-For is interpreted for client IP. |
 
@@ -71,12 +71,10 @@ The background price-alert sweep (`ALERTS_CHECK_INTERVAL_MS`) runs inside the
 app process. If you run multiple app instances, ONLY ONE should run the sweep,
 otherwise alerts are checked and notifications delivered N times.
 
-- Run the sweep on a single dedicated instance (or a separate worker), and set
-  `ALERTS_CHECK_INTERVAL_MS=0` (or `ALERTS_ENABLED=false`) on all other
-  instances to disable it there.
-- Rate limiting is currently in-process as well; a shared Redis-backed limiter
-  (see `docker-compose.yml` `redis` service) is the path to consistent limits
-  across instances.
+- Set `ALERTS_SWEEP_LEADER=false` on every instance but one. Watches are kept in a
+  file of one instance (`ALERTS_FILE`), so send `/v1/alerts` to that instance.
+- Rate limits, provider budgets, caches, and price history are per instance too.
+  Prefer one larger instance until these have shared storage.
 
 ## 5. Postgres storage, backups, and tested restore
 
@@ -114,6 +112,9 @@ otherwise alerts are checked and notifications delivered N times.
   gate so traffic only routes to instances able to serve.
 - During rolling deploys, wait for `/ready` before shifting traffic to a new
   instance and before terminating an old one.
+- `node scripts/smokeServer.js http://127.0.0.1:3000` checks a started server from
+  its own host: pages, public routes, and malformed requests. CI runs it against
+  every image. It expects a server without `API_KEYS`.
 
 ## 7. Container and runtime hardening
 
@@ -122,6 +123,12 @@ otherwise alerts are checked and notifications delivered N times.
 - Set resource limits (CPU and memory) on every instance so a single container
   cannot starve its host. In compose use `deploy.resources.limits`; in
   Kubernetes set `requests` and `limits`.
+- **Updating the base image.** The Dockerfile names one exact Node.js image by
+  digest, so security fixes arrive only when you move it. Once a month, and after
+  a Node.js security release, find the newest `node:24.x.y-alpine` tag, read its
+  digest with `docker buildx imagetools inspect node:24.x.y-alpine`, put both in
+  the `FROM` line, and let CI build and check the image. Node.js 24 is supported
+  until 2028-04-30.
 - Run the container read-only where possible; the only writable path the app
   needs is `./data`, for the JSONL files you configure.
 
@@ -138,6 +145,14 @@ otherwise alerts are checked and notifications delivered N times.
 - Migrations run when the new version starts, so write them in a
   backward-compatible order (expand, deploy, contract): the previous version
   keeps running against the new schema during the deploy and after a rollback.
+- The compose file no longer starts Redis, which nothing used. An existing
+  deployment removes the old container with
+  `docker compose up --detach --remove-orphans`.
+- Merge to `main` only what CI passed. GitHub enforces that once `main` is
+  protected: Settings, Branches, add a rule for `main` that requires the status
+  checks `build (22)`, `build (24)`, `browser`, and `image`. The `audit` check fails
+  as soon as an advisory is published for something installed: act on it, but
+  requiring it would also hold back unrelated fixes.
 
 ## 9. Secret rotation
 
@@ -148,5 +163,5 @@ otherwise alerts are checked and notifications delivered N times.
   re-search). Prefer rotating during low traffic.
 - Rotate provider and Stripe keys by provisioning the new value, deploying it,
   then revoking the old value at the provider once no instance uses it.
-- Never log secrets and never commit them. Scope each ops `API_KEY` narrowly so
+- Never log secrets and never commit them. Give each ops client a key of its own in `API_KEYS`, so
   a single leaked key can be revoked without disrupting others.

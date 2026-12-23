@@ -18,7 +18,9 @@ labeled sample with nothing to book.
 1. Flights: join [Travelpayouts](https://www.travelpayouts.com) and set `TRAVELPAYOUTS_TOKEN` and
    `TRAVELPAYOUTS_MARKER`. The marker in each link is what earns the commission. Its fares are recent
    ones for one passenger, so they are shown as estimates, multiplied by the party.
-2. Live flight, hotel, and car prices: set `RAPIDAPI_KEY` for the APIs listed in `.env.example`.
+2. Live flight, hotel, and car prices: set `RAPIDAPI_KEY` for the APIs listed in `.env.example`. Links
+   to Booking.com and Skyscanner earn a commission only with your partner id, `DEMO_AFFILIATE_ID`. Both
+   sites get the same value, so use it with one of the two programs.
 3. Run `npm run smoke:live`, then follow one link per source and check that it opens the right trip
    and that the click shows up in the partner's report. `offer.click` in `/metrics` is our own count.
 4. Set `CONTACT_EMAIL`, and `RESEND_API_KEY` with `EMAIL_FROM` for password resets.

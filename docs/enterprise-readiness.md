@@ -10,7 +10,9 @@ cross-provider de-duplication, and contract tests for every provider mapping.
 
 ## Security controls
 
-- Keep `REQUIRE_API_KEY=true` in shared, staging, and production environments.
+- Set `REQUIRE_API_KEY=true` in shared and staging environments. In production `API_KEYS` alone has the
+  same effect: visitors must sign in, or send a key, to search. For a public search leave both unset and
+  block `/ready`, `/metrics`, and `/admin` at the proxy.
 - Configure `API_KEYS` through a secrets manager, not source control. `.env` is git-ignored and
   loaded automatically for local development only; real environment variables always win.
 - Configure `ALLOWED_ORIGINS` to trusted web properties; avoid `*` outside isolated development.
@@ -29,7 +31,8 @@ cross-provider de-duplication, and contract tests for every provider mapping.
 - Set `PROVIDER_DAILY_SEARCH_LIMIT` (default 1000 searches per key-based provider and UTC day, `0` for
   none) below the quota of your plan. It is counted per instance and restarts with the process.
 - Tune `PROVIDER_TIMEOUT_MS`, `PROVIDER_FAILURE_THRESHOLD`, and `PROVIDER_COOLDOWN_MS` per provider SLA.
-- Use a distributed cache and distributed rate limiter before running multiple replicas.
+- Run one instance. Caches, rate limits, provider budgets, and price watches are per instance; sharing
+  them is not built. Section 4 of `docs/deployment.md` says what to do if you run more.
 
 ## Provider onboarding checklist
 

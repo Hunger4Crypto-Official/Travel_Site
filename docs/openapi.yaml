@@ -8,7 +8,11 @@ servers:
     description: Same origin as the API host.
   - url: http://localhost:3000
     description: Local development default.
+# Search and the other consumer routes are open, unless the deployment requires an
+# API key; a signed-in member never needs one.
 security:
+  - {}
+  - SessionCookie: []
   - ApiKeyAuth: []
 paths:
   /:
@@ -40,17 +44,24 @@ paths:
       summary: Public trust manifest, machine-readable commitments and the API mechanism enforcing each.
       responses:
         '200':
-          description: The published commitments (all-in pricing, no fake urgency, no paid ranking, freshness disclosure, honest failures, price context).
+          description: The published commitments with the mechanism behind each.
   /ready:
     get:
+      security:
+        - {}
+        - ApiKeyAuth: []
       summary: Internal readiness and provider diagnostics.
       responses:
         '200':
           description: At least one provider is ready.
         '503':
-          description: No provider is currently ready.
+          description: No provider is currently ready, or the database does not answer.
+        '401': { description: This deployment protects diagnostics with an API key. }
   /metrics:
     get:
+      security:
+        - {}
+        - ApiKeyAuth: []
       summary: Internal in-process counters and timing snapshots.
       description: >-
         Returns JSON by default. Sends a Prometheus text exposition instead when
@@ -64,6 +75,7 @@ paths:
       responses:
         '200':
           description: Metrics snapshot (JSON, or Prometheus text on negotiation).
+        '401': { description: This deployment protects diagnostics with an API key. }
   /v1/flights/search:
     get:
       summary: Search flight offers.
@@ -296,7 +308,7 @@ paths:
           description: Flights only.
           schema: { type: string, enum: [economy, premium_economy, business, first], default: economy }
       responses:
-        '200': { description: Samples, average, lowest, latest, and a recent series. }
+        '200': { description: 'Samples, average, lowest, latest, and a recent series.' }
         '400': { description: Invalid or missing parameters. }
         '404': { description: Price history is disabled. }
   /v1/holidays:
@@ -317,7 +329,7 @@ paths:
           required: true
           schema: { type: integer, minimum: 1975, maximum: 2100 }
       responses:
-        '200': { description: Country, year, count, and the normalized list of public holidays. }
+        '200': { description: 'Country, year, count, and the normalized list of public holidays.' }
         '400': { description: Invalid country code or year. }
         '404': { description: Holiday enrichment is not enabled on this deployment. }
         '429': { description: Too many requests from this address. See Retry-After. }
@@ -359,18 +371,24 @@ paths:
           description: Nearby-places category.
           schema: { type: string, enum: [see, eat, cafe, drink, park], default: see }
       responses:
-        '200': { description: Destination, per-section briefing, and source attribution. }
+        '200': { description: 'Destination, per-section briefing, and source attribution.' }
         '400': { description: 'Missing city, or an invalid category, place, or stay.' }
-        '404': { description: Concierge disabled, or no destination matched the city. }
+        '404': { description: 'Concierge disabled, or no destination matched the city.' }
         '429': { description: Too many requests from this address. See Retry-After. }
         '502': { description: The destination lookup itself was unavailable. }
   /v1/alerts:
     get:
+      security:
+        - SessionCookie: []
+        - ApiKeyAuth: []
       summary: List the caller's price alerts / saved searches (owner-scoped by session or API key).
       responses:
         '200': { description: 'The caller''s watches (target, currency, last real price, state) and `pushPublicKey`, the VAPID key to subscribe a browser with, or null when push is off.' }
         '401': { description: Not signed in. }
     post:
+      security:
+        - SessionCookie: []
+        - ApiKeyAuth: []
       summary: Create a price alert / saved search. A watch with a threshold notifies when the cheapest total drops to it.
       requestBody:
         required: true
@@ -400,6 +418,9 @@ paths:
         '429': { description: Too many requests. }
         '503': { description: The deployment is not accepting more watches. }
     delete:
+      security:
+        - SessionCookie: []
+        - ApiKeyAuth: []
       summary: Delete one of the caller's alerts by id.
       parameters:
         - in: query
@@ -409,6 +430,7 @@ paths:
       responses:
         '200': { description: Deleted. }
         '400': { description: Missing id. }
+        '401': { description: Not signed in. }
         '404': { description: Alert not found (or not owned by the caller). }
   /v1/clicks:
     post:
@@ -485,7 +507,8 @@ paths:
         '404': { description: Accounts are not enabled on this deployment. }
   /v1/me:
     get:
-      security: []
+      security:
+        - SessionCookie: []
       summary: The signed-in member (tier, benefits, loyalty balance). Requires a session cookie.
       responses:
         '200': { description: The member profile (public shape). }
@@ -529,14 +552,16 @@ paths:
         '429': { description: Too many requests from this address. }
   /v1/me/export:
     get:
-      security: []
+      security:
+        - SessionCookie: []
       summary: Download everything stored about the signed-in member (profile, orders, points, price watches, activity).
       responses:
         '200': { description: 'The copy, as a JSON attachment.' }
         '401': { description: Not signed in. }
   /v1/me/delete:
     post:
-      security: []
+      security:
+        - SessionCookie: []
       summary: Delete the signed-in member's account and data, after ending their subscription.
       description: >-
         The record of a real booking is kept without names and contact details,
@@ -560,14 +585,19 @@ paths:
         '503': { description: The payment provider is not connected. Nothing was deleted. }
   /v1/orders:
     get:
-      security: []
+      security:
+        - SessionCookie: []
+        - ApiKeyAuth: []
       summary: List the caller's booking orders (owner-scoped by session or API key).
       responses:
         '200': { description: The caller's orders. }
+        '401': { description: Not signed in. }
         '404': { description: Booking is not enabled on this deployment. }
     post:
-      security: []
-      summary: Book an offer via the aggregator (merchant of record). Adds a tier-aware service fee.
+      security:
+        - SessionCookie: []
+        - ApiKeyAuth: []
+      summary: Book an offer through its supplier. Adds a tier-aware service fee.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -614,7 +644,9 @@ paths:
         '503': { description: 'Booking is not open on this deployment. Production never makes demo bookings. Nothing was booked or charged.' }
   /v1/orders/{id}:
     get:
-      security: []
+      security:
+        - SessionCookie: []
+        - ApiKeyAuth: []
       summary: Fetch one of the caller's orders.
       parameters:
         - in: path
@@ -623,9 +655,12 @@ paths:
           schema: { type: string }
       responses:
         '200': { description: The order. }
+        '401': { description: Not signed in. }
         '404': { description: Order not found (or not owned by the caller). }
     delete:
-      security: []
+      security:
+        - SessionCookie: []
+        - ApiKeyAuth: []
       summary: Cancel one of the caller's orders on the terms of its latest refund quote.
       parameters:
         - in: path
@@ -639,12 +674,15 @@ paths:
           schema: { type: string }
       responses:
         '200': { description: 'The cancelled order, with its refund (amount null when the supplier did not state one).' }
+        '401': { description: Not signed in. }
         '404': { description: Order not found (or not owned by the caller). }
         '409': { description: 'No valid quote was given, the supplier refused, the order is not confirmed, or a cancellation is already running. Nothing was cancelled by this request.' }
         '502': { description: 'The supplier did not confirm. The order is cancel_pending; repeat the request to find out.' }
   /v1/orders/{id}/cancellation:
     post:
-      security: []
+      security:
+        - SessionCookie: []
+        - ApiKeyAuth: []
       summary: Quote what cancelling would refund. Cancels nothing.
       parameters:
         - in: path
@@ -653,12 +691,14 @@ paths:
           schema: { type: string }
       responses:
         '200': { description: 'The `quote` to confirm with, the `refund` (amount null when unknown), and `expiresAt` in epoch milliseconds.' }
+        '401': { description: Not signed in. }
         '404': { description: Order not found (or not owned by the caller). }
         '409': { description: The order is not confirmed. }
         '502': { description: The supplier could not be reached. The booking is still active. }
   /v1/billing:
     get:
-      security: []
+      security:
+        - SessionCookie: []
       summary: The signed-in member's subscription and the plans on sale. Requires a session.
       responses:
         '200': { description: 'Current tier, subscription status, tier, and period end; `mode` (demo, test, live, or null when nothing can be bought); and `plans` with name, monthly USD price, and benefits.' }
@@ -666,7 +706,8 @@ paths:
         '404': { description: Billing is not enabled on this deployment. }
   /v1/billing/subscribe:
     post:
-      security: []
+      security:
+        - SessionCookie: []
       summary: Start a paid membership, or change its plan. The tier changes only when the payment is confirmed by webhook.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -690,7 +731,8 @@ paths:
         '503': { description: Paid memberships are not on sale on this deployment. Nothing was charged. }
   /v1/billing/cancel:
     post:
-      security: []
+      security:
+        - SessionCookie: []
       summary: End the membership now (every running subscription of the member) and downgrade to free.
       responses:
         '200': { description: The downgraded member and the cancelled subscription. }
@@ -711,7 +753,8 @@ paths:
         '503': { description: No webhook secret is configured. }
   /v1/loyalty:
     get:
-      security: []
+      security:
+        - SessionCookie: []
       summary: The signed-in member's loyalty balance, tier multiplier, and transaction history.
       responses:
         '200': { description: 'Balance (below zero after a claw-back of used points), points earned per USD, whether redemption is open, and the transaction history.' }
@@ -719,7 +762,8 @@ paths:
         '404': { description: Loyalty is not enabled on this deployment. }
   /v1/loyalty/redeem:
     post:
-      security: []
+      security:
+        - SessionCookie: []
       summary: Not open yet. Points cannot be redeemed; always answers 503 and changes nothing.
       responses:
         '401': { description: Not signed in. }
@@ -746,7 +790,7 @@ paths:
               properties:
                 text: { type: string, maxLength: 400, description: 'A traveler request in plain language.' }
       responses:
-        '200': { description: A whitelisted suggestion (type/from/to/date/city/checkin/checkout, any of which may be absent) plus a disclaimer. }
+        '200': { description: 'A whitelisted suggestion (type/from/to/date/city/checkin/checkout, any of which may be absent) plus a disclaimer.' }
         '400': { description: Empty or overlong input. }
         '404': { description: The assistant is not enabled. }
         '502': { description: The local model is unavailable. }
@@ -791,3 +835,9 @@ components:
       type: apiKey
       in: header
       name: x-api-key
+      description: 'Also accepted as `Authorization: Bearer <key>`.'
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: tc_session
+      description: Set by signup, login, and password reset.

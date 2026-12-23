@@ -21,8 +21,8 @@ const CANCEL_QUOTE_TTL_MS = 30 * 60 * 1000;
 const CANCEL_ATTEMPT_MS = 60000;
 
 // Orchestrates booking over an OrderStore and a set of aggregator adapters
-// (Duffel for flights, a bedbank for hotels). The adapter is the merchant of
-// record; this service owns validation, the tier-aware service fee, owner
+// (Duffel for flights, a bedbank for hotels). The adapter deals with the
+// supplier; this service owns validation, the tier-aware service fee, owner
 // scoping, and the order lifecycle (pending -> confirmed/failed,
 // then confirmed -> cancel_pending -> cancelled).
 export class BookingService {

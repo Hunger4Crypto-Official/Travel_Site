@@ -18,15 +18,21 @@
 //     null (a disabled marker). Callers treat null as "no enrichment available"
 //     and carry on without inventing data.
 //   - Bad input throws an Error with `.statusCode = 400`.
+//   - Results are cached, including "nothing found", and callers that ask for the
+//     same thing at once share one upstream call. Failures are not cached.
 //   - Any upstream failure or malformed response is wrapped into an Error with
 //     `.statusCode = 502` and a safe, generic message. Upstream error detail is
 //     kept only on `.cause` and never placed in the client-facing message.
 //   - A destination that simply has no guide page (or an empty extract) is not
 //     an error: guide() returns null and the caller carries on.
 
+import { MemoryCache } from '../utils/cache.js';
+
 const BASE_URL = 'https://en.wikivoyage.org';
 const SOURCE_LABEL = 'Wikivoyage (enrichment only)';
 const ATTRIBUTION = 'Guide text from Wikivoyage, CC BY-SA 4.0';
+const CACHE_MAX_ENTRIES = 1000;
+const CACHE_TTL_MS = 86400000;
 const MAX_DESTINATION_LENGTH = 120;
 const MAX_SUMMARY_LENGTH = 1200;
 const ELLIPSIS = '…';
@@ -72,7 +78,8 @@ export function createGuides({
   fetchJson = null,
   enabled = false,
   timeoutMs = 5000,
-  now = () => Date.now()
+  now = () => Date.now(),
+  cache = new MemoryCache({ maxEntries: CACHE_MAX_ENTRIES, now })
 } = {}) {
   const client = typeof fetchJson === 'function' ? fetchJson : null;
   const active = enabled === true && client !== null;
@@ -85,7 +92,10 @@ export function createGuides({
     if (!active) return null;
 
     const name = normalizeDestination(destination);
+    return cache.remember(name, () => fetchGuide(name), CACHE_TTL_MS);
+  }
 
+  async function fetchGuide(name) {
     let payload;
     try {
       payload = await client(

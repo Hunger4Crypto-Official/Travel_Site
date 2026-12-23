@@ -91,7 +91,7 @@ export async function handleRequest(req, res, deps) {
   }
 }
 
-async function routeRequest(req, res, { engine, brand, logger, config, openapiSpec = null, pages = {}, assets = {}, accountService = null, bookingService = null, billingService = null, loyaltyService = null, assistantService = null, authLimiter = null, writeLimiter = null, offerSecret = null, idempotencyStore = null, auditLog = null, holidays = null, concierge = null, storage = null }) {
+async function routeRequest(req, res, { engine, brand, logger, config, openapiSpec = null, pages = {}, assets = {}, accountService = null, bookingService = null, billingService = null, loyaltyService = null, assistantService = null, authLimiter = null, writeLimiter = null, enrichmentLimiter = null, offerSecret = null, idempotencyStore = null, auditLog = null, holidays = null, concierge = null, storage = null }) {
   const context = createRequestContext(req);
   setHeaders(res, responseHeaders({ requestId: context.requestId, origin: req.headers.origin, allowedOrigins: config.allowedOrigins }));
 
@@ -420,6 +420,7 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
     // them: an honest "this source is down" beats a generic error.
     if (pathname === '/v1/holidays') {
       if (!holidays || !holidays.enabled) return fail(404, 'Holiday enrichment is not enabled on this deployment', { path: pathname });
+      if (throttled(enrichmentLimiter, clientIp(req, config.trustProxyHops))) return;
       try {
         return ok(200, await holidays.holidays(query.country, Number(query.year)), { principal });
       } catch (err) {
@@ -437,6 +438,7 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
       if (query.category && !Object.hasOwn(PLACE_CATEGORIES, query.category)) {
         return fail(400, `category must be one of: ${Object.keys(PLACE_CATEGORIES).join(', ')}`, { path: pathname });
       }
+      if (throttled(enrichmentLimiter, clientIp(req, config.trustProxyHops))) return;
       try {
         const briefing = await concierge.lookup(query.city, query.category ? { category: query.category } : {});
         return ok(200, briefing, { principal });

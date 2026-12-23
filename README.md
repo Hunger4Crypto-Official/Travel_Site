@@ -171,7 +171,9 @@ keyless community sources, and the PWA ships a dedicated mobile-first **Concierg
 
 Each section carries its own honest status (`ok`, `empty`, `unavailable`, `disabled`), so one failed
 source never sinks the briefing, and the response lists attribution for exactly the sources that
-delivered. The service worker keeps the last briefing available offline, which is precisely when a
+delivered. Lookups are cached (destinations and holidays for a week, guides and places for a day,
+weather for an hour) and limited per IP (`ENRICHMENT_RATE_LIMIT_CAPACITY`), because every visitor
+shares the sources' free allowances. The service worker keeps the last briefing available offline, which is precisely when a
 traveler roaming without data needs it. Everything here is **enrichment only**, behind the same wall
 as the assistant: never pricing, ranking, booking, money, or compliance. Disable with
 `CONCIERGE_ENABLED=false`.

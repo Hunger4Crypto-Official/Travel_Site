@@ -21,13 +21,20 @@
 //     null (a disabled marker). Callers treat null as "no enrichment available"
 //     and carry on without inventing data.
 //   - Bad input throws an Error with `.statusCode = 400`.
+//   - Results are cached, including "nothing found", and callers that ask for the
+//     same thing at once share one upstream call. Failures are not cached.
 //   - Any upstream failure or malformed response is wrapped into an Error with
 //     `.statusCode = 502` and a safe, generic message. Upstream error detail is
 //     kept only on `.cause` and never placed in the client-facing message.
 
+import { MemoryCache } from '../utils/cache.js';
+
 const GEOCODE_BASE_URL = 'https://geocoding-api.open-meteo.com/v1/search';
 const FORECAST_BASE_URL = 'https://api.open-meteo.com/v1/forecast';
 const SOURCE_LABEL = 'Open-Meteo (enrichment only)';
+const CACHE_MAX_ENTRIES = 1000;
+const GEOCODE_TTL_MS = 7 * 86400000; // cities do not move
+const FORECAST_TTL_MS = 3600000; // the source updates about hourly
 const MAX_CITY_LENGTH = 120;
 const MIN_FORECAST_DAYS = 1;
 const MAX_FORECAST_DAYS = 10;
@@ -139,7 +146,8 @@ export function createWeather({
   fetchJson = null,
   enabled = false,
   timeoutMs = 5000,
-  now = () => Date.now()
+  now = () => Date.now(),
+  cache = new MemoryCache({ maxEntries: CACHE_MAX_ENTRIES, now })
 } = {}) {
   const client = typeof fetchJson === 'function' ? fetchJson : null;
   const active = enabled === true && client !== null;
@@ -152,7 +160,10 @@ export function createWeather({
     if (!active) return null;
 
     const query = normalizeCity(city);
+    return cache.remember(`geocode:${query.toLowerCase()}`, () => fetchGeocode(query), GEOCODE_TTL_MS);
+  }
 
+  async function fetchGeocode(query) {
     let payload;
     try {
       payload = await client(
@@ -201,7 +212,10 @@ export function createWeather({
     const lat = normalizeLatitude(latitude);
     const lon = normalizeLongitude(longitude);
     const forecastDays = normalizeDays(days);
+    return cache.remember(`forecast:${lat},${lon},${forecastDays}`, () => fetchForecast(lat, lon, forecastDays), FORECAST_TTL_MS);
+  }
 
+  async function fetchForecast(lat, lon, forecastDays) {
     let payload;
     try {
       payload = await client(

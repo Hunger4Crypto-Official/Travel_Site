@@ -21,6 +21,7 @@ const integerSettings = [
   ['AUTH_RATE_LIMIT_CAPACITY', 10],
   ['LOGIN_FAILURE_LIMIT', 10],
   ['WRITE_RATE_LIMIT_CAPACITY', 60],
+  ['ENRICHMENT_RATE_LIMIT_CAPACITY', 30],
   ['TRUST_PROXY_HOPS', 0],
   ['AUDIT_LOG_MAX_ENTRIES', 5000]
 ];
@@ -128,6 +129,7 @@ export function loadConfig(env = process.env) {
     authRateLimitCapacity: values.AUTH_RATE_LIMIT_CAPACITY,
     loginFailureLimit: values.LOGIN_FAILURE_LIMIT,
     writeRateLimitCapacity: values.WRITE_RATE_LIMIT_CAPACITY,
+    enrichmentRateLimitCapacity: values.ENRICHMENT_RATE_LIMIT_CAPACITY,
     // Number of trusted reverse-proxy hops. 0 (default) ignores X-Forwarded-For
     // entirely and uses the socket address, which a client cannot spoof.
     trustProxyHops: values.TRUST_PROXY_HOPS,

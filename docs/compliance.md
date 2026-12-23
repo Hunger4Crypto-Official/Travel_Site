@@ -94,7 +94,8 @@ set of real issues before any keys were deployed:
   configured and the signature verifies, closing an unauthenticated tier-downgrade.
 - **Rate limiting.** Signup/login are limited per IP (brute-force / event-loop-DoS guard),
   wrong passwords are limited per account whatever address they come from, and the
-  write/AI routes per principal; both return `429` with `Retry-After`.
+  write/AI routes per principal, and the concierge and holidays routes per IP; all return `429` with
+  `Retry-After`.
 - **No anonymous PII sharing.** Orders (passenger names, contact) require an authenticated caller;
   the shared `anonymous` owner can no longer read another person's booking.
 - **Loyalty clawback.** Cancelling an order reverses its awarded points, so book-then-cancel cannot

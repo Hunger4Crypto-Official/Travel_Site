@@ -284,6 +284,7 @@ paths:
         '200': { description: Country, year, count, and the normalized list of public holidays. }
         '400': { description: Invalid country code or year. }
         '404': { description: Holiday enrichment is not enabled on this deployment. }
+        '429': { description: Too many requests from this address. See Retry-After. }
         '502': { description: The upstream holidays source was unavailable or malformed. }
   /v1/concierge:
     get:
@@ -310,6 +311,7 @@ paths:
         '200': { description: Destination, per-section briefing, and source attribution. }
         '400': { description: Missing city, invalid category, or invalid destination input. }
         '404': { description: Concierge disabled, or no destination matched the city. }
+        '429': { description: Too many requests from this address. See Retry-After. }
         '502': { description: The destination lookup itself was unavailable. }
   /v1/alerts:
     get:

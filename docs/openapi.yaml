@@ -235,6 +235,11 @@ paths:
   /v1/prices/history:
     get:
       summary: Recent cheapest-price history for a search (30-day window).
+      description: >-
+        Prices are grouped by everything that moves a total, so send the same
+        parameters as the search: party, cabin, one-way or return, stay or rental
+        length, and the month of travel. Parameters left out mean the same as in
+        a search.
       parameters:
         - in: query
           name: type
@@ -254,11 +259,41 @@ paths:
           schema: { type: string, minLength: 1, maxLength: 120 }
         - in: query
           name: checkin
-          description: Optional stay start; hotels aggregate per stay length.
+          description: Stay start (hotels). Grouped by month and stay length.
           schema: { type: string, format: date }
         - in: query
           name: checkout
           schema: { type: string, format: date }
+        - in: query
+          name: date
+          description: Departure or pick-up date (flights, cars). Grouped by month.
+          schema: { type: string, format: date }
+        - in: query
+          name: returnDate
+          description: Return date (flights). Present for a return trip.
+          schema: { type: string, format: date }
+        - in: query
+          name: dropoff
+          description: Drop-off date (cars).
+          schema: { type: string, format: date }
+        - in: query
+          name: adults
+          schema: { type: integer, minimum: 1, maximum: 8, default: 1 }
+        - in: query
+          name: children
+          schema: { type: integer, minimum: 0, maximum: 8, default: 0 }
+        - in: query
+          name: rooms
+          description: Hotels only.
+          schema: { type: integer, minimum: 1, maximum: 8, default: 1 }
+        - in: query
+          name: cityCode
+          description: Hotels only, when the search sent it.
+          schema: { type: string, minLength: 3, maxLength: 3 }
+        - in: query
+          name: cabin
+          description: Flights only.
+          schema: { type: string, enum: [economy, premium_economy, business, first], default: economy }
       responses:
         '200': { description: Samples, average, lowest, latest, and a recent series. }
         '400': { description: Invalid or missing parameters. }

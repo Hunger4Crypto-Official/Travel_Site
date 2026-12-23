@@ -110,11 +110,13 @@
 
       <section class="panel">
         <h2>Price history explorer</h2>
-        <p class="sub">The engine’s price memory, queryable per route or city.</p>
+        <p class="sub">The engine’s price memory for one adult. Dates pick the month, and the length of a stay or rental.</p>
         <form class="hx" id="hx">
           <select id="hxType" aria-label="Vertical"><option value="flights">flights</option><option value="hotels">hotels</option><option value="cars">cars</option></select>
           <input id="hxA" placeholder="from (LAX)" aria-label="From or city">
           <input id="hxB" placeholder="to (JFK)" aria-label="To">
+          <input id="hxD1" placeholder="date (2026-08-01)" aria-label="Date or check-in">
+          <input id="hxD2" placeholder="return" aria-label="Return, checkout, or drop-off">
           <button type="submit">Query</button>
         </form>
         <div id="hxOut" class="viz-wrap"><div class="empty">Query a route to see its recorded price series.</div></div>
@@ -272,11 +274,15 @@
   }).catch(() => { $('#trust').textContent = 'Trust manifest unavailable.'; });
 
   /* ---- price history explorer ---- */
-  const hxType = $('#hxType'), hxA = $('#hxA'), hxB = $('#hxB');
+  // What each vertical calls its two dates.
+  const DATE_FIELDS = { flights: ['date', 'returnDate'], hotels: ['checkin', 'checkout'], cars: ['date', 'dropoff'] };
+  const hxType = $('#hxType'), hxA = $('#hxA'), hxB = $('#hxB'), hxD = [$('#hxD1'), $('#hxD2')];
   hxType.addEventListener('change', () => {
     const flights = hxType.value === 'flights';
     hxA.placeholder = flights ? 'from (LAX)' : 'city (Las Vegas)';
     hxB.style.display = flights ? '' : 'none';
+    hxD[0].placeholder = hxType.value === 'hotels' ? 'check-in' : 'date (2026-08-01)';
+    hxD[1].placeholder = { flights: 'return', hotels: 'checkout', cars: 'drop-off' }[hxType.value];
   });
   $('#hx').addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -284,6 +290,7 @@
     const q = new URLSearchParams({ type: hxType.value });
     if (hxType.value === 'flights') { q.set('from', hxA.value.trim()); q.set('to', hxB.value.trim()); }
     else q.set('city', hxA.value.trim());
+    DATE_FIELDS[hxType.value].forEach((field, i) => { if (hxD[i].value.trim()) q.set(field, hxD[i].value.trim()); });
     try {
       const body = await api(`/v1/prices/history?${q}`);
       renderHistory(body.data);
@@ -311,7 +318,8 @@
     const flights = alType.value === 'flights';
     alA.placeholder = flights ? 'from (LAX)' : 'city (Las Vegas)';
     alB.style.display = flights ? '' : 'none';
-    alD1.placeholder = flights ? 'date (2026-08-01)' : 'check-in';
+    alD1.placeholder = alType.value === 'hotels' ? 'check-in' : 'date (2026-08-01)';
+    alD2.placeholder = alType.value === 'hotels' ? 'checkout' : 'drop-off';
     alD2.style.display = flights ? 'none' : '';
   }
   alType.addEventListener('change', syncAlertForm);
@@ -339,12 +347,8 @@
     if (type === 'flights') {
       if (alA.value.trim()) body.from = alA.value.trim();
       if (alB.value.trim()) body.to = alB.value.trim();
-      if (alD1.value.trim()) body.date = alD1.value.trim();
-    } else {
-      if (alA.value.trim()) body.city = alA.value.trim();
-      if (alD1.value.trim()) body.checkin = alD1.value.trim();
-      if (alD2.value.trim()) body.checkout = alD2.value.trim();
-    }
+    } else if (alA.value.trim()) body.city = alA.value.trim();
+    [alD1, alD2].forEach((input, i) => { if (input.style.display !== 'none' && input.value.trim()) body[DATE_FIELDS[type][i]] = input.value.trim(); });
     if (alThresh.value.trim()) { body.threshold = Number(alThresh.value); body.currency = 'USD'; }
     const msg = $('#alMsg');
     try {

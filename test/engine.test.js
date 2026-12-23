@@ -339,6 +339,9 @@ test('TravelEngine keeps original prices when currency rates fail to load', asyn
 
 // ---- price memory + trust fields --------------------------------------------
 
+// The history key of a LAX to JFK search with nothing else said.
+const UNDATED = 'LAX-JFK|oneway|economy|1a0c|any';
+
 // An uncached engine so repeated identical searches hit providers (and the
 // price-history store) every time.
 function priceMemoryEngine(providers, priceHistory) {
@@ -363,9 +366,9 @@ test('TravelEngine records real cheapest prices and adds priceContext after 3 sa
   const third = await engine.search('flights', { from: 'LAX', to: 'JFK' });
 
   assert.equal(store.entries.length, 3);
-  assert.equal(store.entries[0].key, 'LAX-JFK');
+  assert.equal(store.entries[0].key, UNDATED);
   assert.deepEqual(third.priceContext, {
-    key: 'LAX-JFK',
+    key: UNDATED,
     windowDays: 30,
     samples: 3,
     average: 200,
@@ -380,8 +383,8 @@ test('TravelEngine records real cheapest prices and adds priceContext after 3 sa
 test('TravelEngine priceContext reports below/above average with a 5% honesty band', async () => {
   const store = new PriceHistoryStore({ now: () => 1000 });
   // Seed history so the live search compares against a known average.
-  store.record({ type: 'flights', key: 'LAX-JFK', currency: 'USD', total: 300, provider: 'seed' });
-  store.record({ type: 'flights', key: 'LAX-JFK', currency: 'USD', total: 300, provider: 'seed' });
+  store.record({ type: 'flights', key: UNDATED, currency: 'USD', total: 300, provider: 'seed' });
+  store.record({ type: 'flights', key: UNDATED, currency: 'USD', total: 300, provider: 'seed' });
 
   const cheap = priceMemoryEngine([
     new FixedPriceProvider('real', [{ id: 'r1', type: 'flights', price: { amount: 150, total: 150, currency: 'USD' }, freshness: 'live' }])
@@ -395,6 +398,25 @@ test('TravelEngine priceContext reports below/above average with a 5% honesty ba
   ], store);
   const above = await expensive.search('flights', { from: 'LAX', to: 'JFK' });
   assert.equal(above.priceContext.position, 'above average');
+});
+
+test('TravelEngine compares a price only with the same kind of trip', async () => {
+  const store = new PriceHistoryStore({ now: () => 1000 });
+  // Quotes the whole party, as live flight sources do.
+  const provider = new FixedPriceProvider('real', []);
+  provider.search = async (_type, query) => {
+    const total = 100 * Number(query.adults || 1);
+    return [{ id: 'r1', type: 'flights', provider: 'real', price: { amount: total, total, currency: 'USD' }, freshness: 'live' }];
+  };
+  const engine = priceMemoryEngine([provider], store);
+  const one = { from: 'LAX', to: 'JFK', date: isoIn(20), adults: '1' };
+  for (let i = 0; i < 3; i += 1) await engine.search('flights', one);
+
+  assert.equal((await engine.search('flights', { ...one, adults: '4' })).priceContext, undefined);
+  assert.equal((await engine.search('flights', { ...one, date: isoIn(200) })).priceContext, undefined);
+  assert.equal((await engine.search('flights', one)).priceContext.samples, 4);
+  assert.equal(engine.priceHistorySnapshot('flights', one).samples, 4);
+  assert.equal(engine.priceHistorySnapshot('flights', { ...one, adults: '4' }).average, 400);
 });
 
 test('TravelEngine never records demo prices into history', async () => {
@@ -442,8 +464,8 @@ test('priceHistorySnapshot returns stats + series, and honest emptiness before a
   assert.equal(empty.samples, 0);
   assert.match(empty.message, /No price history recorded yet/);
 
-  store.record({ type: 'flights', key: 'LAX-JFK', currency: 'USD', total: 100, provider: 'a' });
-  store.record({ type: 'flights', key: 'LAX-JFK', currency: 'USD', total: 140, provider: 'b' });
+  store.record({ type: 'flights', key: UNDATED, currency: 'USD', total: 100, provider: 'a' });
+  store.record({ type: 'flights', key: UNDATED, currency: 'USD', total: 140, provider: 'b' });
   const snapshot = engine.priceHistorySnapshot('flights', { from: 'LAX', to: 'JFK' });
 
   assert.equal(snapshot.currency, 'USD');
@@ -607,7 +629,7 @@ test('createAlert stores an owner-scoped watch and never echoes the notify URL',
 
   assert.equal(alert.id, 'a1');
   assert.equal(alert.type, 'flights');
-  assert.equal(alert.key, 'LAX-JFK');
+  assert.equal(alert.key, `LAX-JFK|oneway|economy|1a0c|${isoIn(30).slice(0, 7)}`);
   assert.equal(alert.threshold, 250);
   assert.equal(alert.triggered, false);
   assert.equal(alert.notifyConfigured, true);

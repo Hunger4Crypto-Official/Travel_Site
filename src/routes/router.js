@@ -558,7 +558,7 @@ function serviceIndex(brand, now = Date.now()) {
       flightsCalendar: `/v1/flights/calendar?from=LAX&to=JFK&date=${depart}&flex=3`,
       hotels: `/v1/hotels/search?city=Las%20Vegas&checkin=${checkin}&checkout=${checkout}`,
       cars: `/v1/cars/search?city=Miami&date=${carDate}`,
-      priceHistory: '/v1/prices/history?type=flights&from=LAX&to=JFK',
+      priceHistory: `/v1/prices/history?type=flights&from=LAX&to=JFK&date=${depart}`,
       alerts: '/v1/alerts',
       orders: '/v1/orders',
       billing: '/v1/billing',
@@ -608,7 +608,7 @@ function trustManifest(brand) {
       {
         id: 'price-context',
         promise: 'When we have enough history, we tell you how today’s price compares to the recent average.',
-        mechanism: 'priceContext appears once at least 3 samples exist for a search; demo prices are never recorded.'
+        mechanism: 'priceContext appears once at least 3 samples exist for the same trip, party, class, length, and month of travel; demo prices are never recorded.'
       },
       {
         id: 'honest-booking-totals',

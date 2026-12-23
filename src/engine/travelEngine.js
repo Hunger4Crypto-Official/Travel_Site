@@ -262,7 +262,7 @@ export class TravelEngine {
 
     const latest = this.priceHistory.latestFor(type, key);
     if (!latest) {
-      return { type, key, samples: 0, message: 'No price history recorded yet for this search.' };
+      return { type, key, samples: 0, message: 'No price history recorded yet for this search. Dates, party, and class must match the searches you want to compare.' };
     }
     const currency = latest.currency;
     const stats = this.priceHistory.stats({ type, key, currency });

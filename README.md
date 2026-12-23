@@ -40,7 +40,9 @@ commitments and enforces each one in the API contract:
 - **`ranking: { basis, paidPlacement: false }`** is published on every search response.
 - **Price memory**: every search records the cheapest *real* price (demo data is never recorded).
   Once 3+ samples exist, responses carry `priceContext` ("current $289 is 12% below the 30-day
-  average") with a +/-5% band so tiny wobbles read as "near average", not hype. History is queryable
+  average") with a +/-5% band so tiny wobbles read as "near average", not hype. Only like is compared
+  with like: same party, cabin, one-way or return, stay or rental length, and month of travel. History
+  is queryable
   at `/v1/prices/history` and optionally persists to a JSONL file (`PRICE_HISTORY_FILE`).
 
 ## Price alerts and saved searches
@@ -278,7 +280,7 @@ GET /v1/flights/search?from=LAX&to=JFK&date=2027-05-01&sort=score&limit=5
 GET /v1/flights/calendar?from=LAX&to=JFK&date=2027-05-01&flex=3   # cheapest price per day (+/- flex days)
 GET /v1/hotels/search?city=Las%20Vegas&cityCode=LAS&checkin=2027-05-01&checkout=2027-05-05
 GET /v1/cars/search?city=Miami&date=2027-05-01
-GET /v1/prices/history?type=flights&from=LAX&to=JFK
+GET /v1/prices/history?type=flights&from=LAX&to=JFK&date=2027-05-01
 GET    /v1/alerts                                # list your price alerts / saved searches
 POST   /v1/alerts   {"type":"flights","from":"LAX","to":"JFK","date":"2027-05-01","threshold":250}
 DELETE /v1/alerts?id=<id>

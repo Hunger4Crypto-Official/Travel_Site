@@ -388,7 +388,7 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
   // Owner/rate-limit identity: the signed-in user when present, else the
   // API-key or anonymous principal from header auth.
   const principal = identity && !protectedPaths.has(pathname) ? `user:${identity.user.id}` : auth.principal;
-  // Membership tier drives member rates and the booking service fee.
+  // Membership tier drives the booking service fee.
   const tier = identity ? identity.user.tier : 'free';
 
   if (pathname === '/ready') {
@@ -628,7 +628,7 @@ function trustManifest(brand) {
       {
         id: 'transparent-membership',
         promise: 'Membership benefits are concrete and disclosed, and you can cancel anytime.',
-        mechanism: 'Tier benefits (waived fees, loyalty multipliers, member rates) are published; POST /v1/billing/cancel downgrades immediately.'
+        mechanism: 'The only paid benefits are more loyalty points and, on the top tier, no service fee, both on bookings made here. Each plan shows its price and monthly renewal before you agree; POST /v1/billing/cancel ends it immediately.'
       },
       {
         id: 'assistive-ai-only',

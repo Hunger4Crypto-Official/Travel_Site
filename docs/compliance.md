@@ -43,9 +43,9 @@ presentations, "act today" urgency, large upfront non-cancelable fees, and vague
 - **No high-pressure sales, no prize-mailer funnels.** Sign-up is free and self-serve.
 - **No large upfront deposit.** Membership is a transparent recurring subscription (Voyager,
   Globetrotter) that can be cancelled anytime; benefits are published as a concrete list.
-- **Benefits are specific and honest:** waived booking fees (gold), loyalty multipliers, and the
-  plumbing for genuine supplier closed-user-group rates. We do not advertise savings we cannot
-  substantiate.
+- **Benefits are specific and honest:** the plans list only what the code does today, which is a
+  higher loyalty multiplier and, for Globetrotter, no booking service fee. Add a benefit to
+  `src/accounts/membership.js` only when it ships.
 
 ## 5. Merchant of record and PCI scope
 

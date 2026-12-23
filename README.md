@@ -84,8 +84,8 @@ key (API keys remain for programmatic clients and the ops-only `/ready` and `/me
 - **Passwords** are hashed with `scrypt` (per-user random salt) using only `node:crypto`; the hash
   never leaves the service, and no response shape includes it.
 - **Membership tiers** ship as a catalog (`src/accounts/membership.js`): Explorer (free), Voyager,
-  and Globetrotter. Higher tiers unlock member-only rates and higher loyalty multipliers; billing
-  and the member-rate gate arrive in later phases.
+  and Globetrotter. Paid tiers earn more loyalty points, and Globetrotter pays no booking service
+  fee. Nothing else is sold: there are no member-only rates, support tiers, or human concierge.
 - **Persistence:** set `DATABASE_URL` and members, orders, and points live in Postgres. Without it
   they are in memory, or in JSONL files for a single instance (`ACCOUNTS_FILE`, `ORDERS_FILE`,
   `LOYALTY_FILE`, `IDEMPOTENCY_FILE`). Production refuses to start with neither.

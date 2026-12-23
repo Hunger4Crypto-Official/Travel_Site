@@ -36,7 +36,6 @@ test('subscribe to a paid tier creates a customer + subscription and upgrades th
   const { service, store, user, gateway } = makeBilling();
   const result = await service.subscribe(user, 'gold');
   assert.equal(result.member.tier, 'gold');
-  assert.equal(result.member.memberRates, true);
   assert.equal(result.member.subscriptionStatus, 'active');
   assert.equal(result.subscription.tier, 'gold');
   assert.equal(result.subscription.subscriptionId, 'sub_gold');

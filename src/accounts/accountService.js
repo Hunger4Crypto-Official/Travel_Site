@@ -1,5 +1,5 @@
 import { hashPassword, verifyPassword } from './passwords.js';
-import { getTier, hasMemberRates, benefitsFor, defaultTierId } from './membership.js';
+import { getTier, benefitsFor, defaultTierId } from './membership.js';
 
 // Deliberately permissive: a lightweight shape check, not RFC 5322. Delivery is
 // the real validator once email verification lands in a later phase.
@@ -100,7 +100,6 @@ export function publicUser(user) {
     role: user.role,
     tier: tier.id,
     tierName: tier.name,
-    memberRates: hasMemberRates(tier.id),
     benefits: benefitsFor(tier.id),
     loyaltyPoints: user.loyaltyPoints ?? 0,
     subscriptionStatus: user.subscriptionStatus ?? null,

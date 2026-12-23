@@ -172,3 +172,10 @@ test('the watch list shows target, last price, and state', async () => {
   assert.match(reached, /target reached.*last price USD 240/);
   assert.match(ended, /ended.*No target set/);
 });
+
+test('the sign-up screen promises only what a free account gets', () => {
+  const { app, node } = loadApp({ fetch: quiet });
+  const view = node();
+  app.renderAuth(view);
+  assert.doesNotMatch(view.text, /member rate|loyalty/i);
+});

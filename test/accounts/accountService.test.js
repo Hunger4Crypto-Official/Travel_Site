@@ -30,7 +30,7 @@ test('signup normalizes email, hashes password, issues a session', async () => {
   assert.equal(user.email, 'ada@example.com');
   assert.equal(user.tier, 'free');
   assert.equal(user.role, 'member');
-  assert.equal(user.memberRates, false);
+  assert.equal('memberRates' in user, false);
   assert.ok(Array.isArray(user.benefits));
   assert.equal(token, `tok:${user.id}:0`);
   assert.equal(user.passwordHash, undefined, 'public user never leaks the hash');
@@ -111,7 +111,6 @@ test('setTier updates a known tier, rejects unknown, and is null for a missing u
   const { user } = await service.signup({ email: 'tier@x.com', password: 'correct-horse' });
   const upgraded = await service.setTier(user.id, 'gold');
   assert.equal(upgraded.tier, 'gold');
-  assert.equal(upgraded.memberRates, true);
   await assert.rejects(() => service.setTier(user.id, 'platinum-plus'), (e) => e.statusCode === 400);
   assert.equal(await service.setTier('missing-user', 'gold'), null);
 });

@@ -1,12 +1,13 @@
 // Membership tier catalog for the travel club. Zero dependencies.
 // Tiers are ordered cheapest first so the array index doubles as the rank.
+// `benefits` is what a member reads before paying: list only what the code does
+// today (loyaltyMultiplier, and the fee waiver in BookingService.serviceFee).
 
 export const TIERS = [
   {
     id: 'free',
     name: 'Explorer',
     priceMonthlyUsd: 0,
-    memberRates: false,
     loyaltyMultiplier: 1,
     benefits: [
       'Compare all providers for the lowest all-in price',
@@ -18,26 +19,21 @@ export const TIERS = [
     id: 'silver',
     name: 'Voyager',
     priceMonthlyUsd: 9.99,
-    memberRates: true,
     loyaltyMultiplier: 2,
     benefits: [
       'Everything in Explorer',
-      'Member-only rates on hotels, flights, and cars',
-      '2x loyalty points on every booking',
-      'Priority support (faster response times)'
+      '2x loyalty points on bookings made here'
     ]
   },
   {
     id: 'gold',
     name: 'Globetrotter',
     priceMonthlyUsd: 24.99,
-    memberRates: true,
     loyaltyMultiplier: 3,
     benefits: [
       'Everything in Voyager',
-      '3x loyalty points on every booking',
-      'Waived booking service fees',
-      'Dedicated concierge (planning and rebooking help)'
+      '3x loyalty points on bookings made here',
+      'No service fee on bookings made here'
     ]
   }
 ];
@@ -52,12 +48,6 @@ export function getTier(id) {
 export function tierRank(id) {
   const index = TIERS.findIndex((tier) => tier.id === id);
   return index === -1 ? 0 : index;
-}
-
-// True only when the tier exists and grants member-only rates.
-export function hasMemberRates(tierId) {
-  const tier = getTier(tierId);
-  return tier !== null && tier.memberRates === true;
 }
 
 // The tier's benefits list, or an empty array for an unknown id.

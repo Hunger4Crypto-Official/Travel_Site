@@ -11,6 +11,7 @@ import { MemoryCache } from './src/utils/cache.js';
 import { KeyedRateLimiter } from './src/utils/rateLimit.js';
 import { createLogger } from './src/observability/logger.js';
 import { MetricsRegistry } from './src/observability/metrics.js';
+import { ProviderBudget } from './src/engine/providerBudget.js';
 import { ProviderCircuitBreaker } from './src/engine/providerCircuitBreaker.js';
 import { CurrencyConverter } from './src/utils/currency.js';
 import { PriceHistoryStore } from './src/utils/priceHistory.js';
@@ -96,6 +97,7 @@ const engine = new TravelEngine({
   limiter: new KeyedRateLimiter({ capacity: config.rateLimitCapacity, refillPerMinute: config.rateLimitRefillPerMinute }),
   metrics: new MetricsRegistry(),
   circuitBreaker: new ProviderCircuitBreaker({ failureThreshold: config.providerFailureThreshold, cooldownMs: config.providerCooldownMs }),
+  budget: new ProviderBudget({ limitPerDay: config.providerDailySearchLimit }),
   maxQueryLength: config.maxQueryLength,
   currencyConverter,
   baseCurrency: config.currencyConversionEnabled ? config.baseCurrency : null,

@@ -41,7 +41,7 @@ test('validateQuery rejects malformed and impossible dates', () => {
 test('validateQuery validates optional cityCode', () => {
   assert.throws(() => validateQuery('hotels', { city: 'Palma', cityCode: 'PALMA' }), /Invalid cityCode/);
   const ok = validateQuery('hotels', { city: 'Palma', cityCode: 'pmi', checkin: '2026-07-01', checkout: '2026-07-05' }, opts());
-  assert.equal(ok.cityCode, 'pmi');
+  assert.equal(ok.cityCode, 'PMI');
 });
 
 test('validateQuery enforces airport code shape and distinct endpoints', () => {
@@ -93,20 +93,41 @@ test('validateQuery rejects past dates but accepts today and future', () => {
 
 test('validateQuery trims and returns a normalized query for valid input', () => {
   const out = validateQuery('flights', { from: ' lax ', to: 'JFK', date: '2026-07-01', sort: 'score' }, opts());
-  assert.equal(out.from, 'lax');
+  assert.equal(out.from, 'LAX');
   assert.equal(out.sort, 'score');
 });
 
-test('validateQuery allows an unknown type (no required fields) and passes unknown short fields through', () => {
-  // An unrecognized type has no required-field list, so it should not throw for "missing".
-  const out = validateQuery('widgets', { anything: 'ok' });
-  assert.equal(out.anything, 'ok');
-  // A short unknown field on a known type is length-capped but otherwise ignored.
-  const flights = validateQuery('flights', { from: 'LAX', to: 'JFK', foo: 'bar' });
-  assert.equal(flights.foo, 'bar');
-  // Non-string values (e.g. a numeric limit) pass through normalization untrimmed.
-  const numeric = validateQuery('flights', { from: 'LAX', to: 'JFK', adults: 2 });
-  assert.equal(numeric.adults, 2);
+test('validateQuery keeps only the fields a vertical uses', () => {
+  const out = validateQuery('flights', { from: 'LAX', to: 'JFK', junk: 'x', city: 'Miami', icao24: 'zzz', threshold: 5 });
+  assert.deepEqual(out, { from: 'LAX', to: 'JFK' });
+  assert.deepEqual(validateQuery('cars', { city: ' New   York ', dropoff: '2026-07-05', adults: '2' }, opts()), { city: 'New York', dropoff: '2026-07-05' });
+  assert.deepEqual(validateQuery('tracking', { icao24: '4B1814' }), { icao24: '4b1814' });
+  // An unrecognized type has no fields at all, so nothing is missing either.
+  assert.deepEqual(validateQuery('widgets', { anything: 'ok' }), {});
+});
+
+test('validateQuery puts JSON values into the same form as query strings', () => {
+  assert.equal(validateQuery('flights', { from: 'LAX', to: 'JFK', adults: 2 }).adults, '2');
+  assert.equal(validateQuery('flights', { from: 'LAX', to: 'JFK', adults: '02' }).adults, '2');
+  assert.deepEqual(validateQuery('flights', { from: 'LAX', to: 'JFK', returnDate: null }), { from: 'LAX', to: 'JFK' });
+  assert.throws(() => validateQuery('hotels', { city: ['Rome'] }), /Invalid city. Expected a single value/);
+});
+
+test('validateQuery refuses party sizes and cabins no provider would honor', () => {
+  assert.throws(() => validateQuery('flights', { from: 'LAX', to: 'JFK', adults: '9' }), /Invalid adults. Expected an integer from 1 to 8/);
+  assert.throws(() => validateQuery('flights', { from: 'LAX', to: 'JFK', adults: '0' }), /integer from 1 to 8/);
+  assert.throws(() => validateQuery('hotels', { city: 'X', rooms: '9' }), /Invalid rooms/);
+  assert.throws(() => validateQuery('flights', { from: 'LAX', to: 'JFK', cabin: 'throne' }), /Invalid cabin/);
+  assert.equal(validateQuery('flights', { from: 'LAX', to: 'JFK', cabin: 'Business' }).cabin, 'business');
+});
+
+test('stableCacheKey is the same for searches that ask providers the same thing', () => {
+  const key = stableCacheKey('flights', { from: 'LAX', to: 'JFK' });
+  for (const variant of [{ junk: '1' }, { sort: 'score' }, { limit: '7' }, { adults: '1' }, { adults: 1, children: '0', cabin: 'ECONOMY' }]) {
+    assert.equal(stableCacheKey('flights', { from: 'lax', to: 'jfk', ...variant }), key, JSON.stringify(variant));
+  }
+  assert.notEqual(stableCacheKey('flights', { from: 'LAX', to: 'JFK', adults: '2' }), key);
+  assert.equal(stableCacheKey('hotels', { city: 'LAS  vegas', rooms: '1' }), stableCacheKey('hotels', { city: 'Las Vegas' }));
 });
 
 test('stableCacheKey is order- and whitespace-independent', () => {

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { ProviderBudget } from '../src/engine/providerBudget.js';
 import { MemoryCache } from '../src/utils/cache.js';
 import { MetricsRegistry } from '../src/observability/metrics.js';
 import { createLogger } from '../src/observability/logger.js';
@@ -300,4 +301,47 @@ test('providers report status and ignore unsupported verticals without calling o
   assert.equal(tp.supports('flights'), true);
   assert.equal(tp.supports('hotels'), false);
   assert.deepEqual(await tp.search('hotels', {}), []);
+});
+
+test('MemoryCache.remember loads a key once for everyone waiting and forgets failures', async () => {
+  let clock = 0;
+  const cache = new MemoryCache({ ttlMs: 100, now: () => clock });
+  let loads = 0;
+  const load = async () => { loads += 1; return { loads }; };
+
+  const [first, second] = await Promise.all([cache.remember('k', load), cache.remember('k', load)]);
+  assert.equal(loads, 1);
+  assert.equal(first, second);
+  assert.equal(await cache.remember('k', load), first);
+  clock = 101; // expired
+  assert.equal((await cache.remember('k', load)).loads, 2);
+
+  // null is a value worth remembering ("nothing found"); a failure is not.
+  assert.equal(await cache.remember('none', async () => null), null);
+  assert.equal(await cache.remember('none', load), null);
+  const failing = () => cache.remember('bad', async () => { throw new Error('down'); });
+  await assert.rejects(failing, /down/);
+  assert.equal((await cache.remember('bad', load)).loads, 3);
+});
+
+test('ProviderBudget counts per provider and UTC day, and keeps half back from background work', () => {
+  let clock = 0;
+  const budget = new ProviderBudget({ limitPerDay: 4, now: () => clock });
+  assert.equal(budget.take('a'), true);
+  assert.equal(budget.allowsBackground('a'), true);
+  assert.equal(budget.take('a'), true);
+  assert.equal(budget.allowsBackground('a'), false);
+  assert.equal(budget.take('a') && budget.take('a'), true);
+  assert.equal(budget.take('a'), false);
+  assert.equal(budget.take('b'), true); // its own allowance
+  clock = 86400000;
+  assert.equal(budget.take('a'), true); // a new day
+
+  const unlimited = new ProviderBudget();
+  assert.equal(unlimited.take('a') && unlimited.allowsBackground('a'), true);
+});
+
+test('retryAfterSeconds covers the number of tokens asked for', () => {
+  assert.equal(new KeyedRateLimiter({ refillPerMinute: 120 }).retryAfterSeconds(14), 7);
+  assert.equal(new TokenBucketRateLimiter({ refillPerMinute: 60 }).retryAfterSeconds(3), 3);
 });

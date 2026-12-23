@@ -15,8 +15,8 @@ THE Travel Club is a travel aggregation engine that connects flight, hotel, car,
 - Normalizes offers into one response shape with optional affiliate metadata.
 - Ranks offers by lowest known total price first, then by score.
 - Supports score-first sorting with `sort=score` for future “best value” experiences.
-- Adds stable, order-independent in-memory caching to reduce repeated provider calls.
-- Adds a token-bucket rate limiter and per-provider timeout protection to protect provider quotas.
+- Caches results in memory by what was actually asked (parameter order, letter case, sorting, and unknown parameters do not matter) and merges identical searches that arrive together.
+- Protects provider quotas with a token-bucket rate limiter (a price calendar costs one token per day searched), a daily search limit per key-based provider (`PROVIDER_DAILY_SEARCH_LIMIT`), and per-provider timeouts.
 - Isolates provider failures (e.g. an unreachable live source) so the rest of the response still succeeds.
 
 > This engine can compare available prices from connected providers, but it should not be marketed as a guaranteed lowest-price engine until live providers, fee normalization, availability validation, and checkout/deep-link tracking are implemented.

@@ -67,6 +67,10 @@ paths:
   /v1/flights/search:
     get:
       summary: Search flight offers.
+      description: >-
+        Parameters not listed here are ignored. `providers[].error` is a coarse
+        category (timeout, auth, rate_limited, daily_limit, unavailable) for a
+        source that did not answer.
       parameters:
         - in: query
           name: from
@@ -82,6 +86,21 @@ paths:
           name: date
           description: Departure date (YYYY-MM-DD). Must be today or later.
           schema: { type: string, format: date }
+        - in: query
+          name: returnDate
+          description: Return date (YYYY-MM-DD). Omit for a one-way trip.
+          schema: { type: string, format: date }
+        - in: query
+          name: adults
+          description: Number of adults (1-8, default 1).
+          schema: { type: integer, minimum: 1, maximum: 8, default: 1 }
+        - in: query
+          name: children
+          description: Number of children (0-8, default 0).
+          schema: { type: integer, minimum: 0, maximum: 8, default: 0 }
+        - in: query
+          name: cabin
+          schema: { type: string, enum: [economy, premium_economy, business, first], default: economy }
         - in: query
           name: sort
           schema: { type: string, enum: [price, score] }
@@ -103,6 +122,7 @@ paths:
   /v1/flights/calendar:
     get:
       summary: Cheapest comparable price per day across a date window (flexible dates).
+      description: Each day in the window is a search of its own and costs one rate-limit token.
       parameters:
         - in: query
           name: from
@@ -153,6 +173,18 @@ paths:
           description: Check-out date (YYYY-MM-DD). Must be after check-in.
           schema: { type: string, format: date }
         - in: query
+          name: rooms
+          description: Number of rooms (1-8, default 1).
+          schema: { type: integer, minimum: 1, maximum: 8, default: 1 }
+        - in: query
+          name: adults
+          description: Number of adults (1-8, default 1).
+          schema: { type: integer, minimum: 1, maximum: 8, default: 1 }
+        - in: query
+          name: children
+          description: Number of children (0-8, default 0).
+          schema: { type: integer, minimum: 0, maximum: 8, default: 0 }
+        - in: query
           name: sort
           schema: { type: string, enum: [price, score] }
         - in: query
@@ -179,6 +211,10 @@ paths:
         - in: query
           name: date
           description: Rental date (YYYY-MM-DD). Must be today or later.
+          schema: { type: string, format: date }
+        - in: query
+          name: dropoff
+          description: Drop-off date (YYYY-MM-DD). Defaults to a 3-day rental.
           schema: { type: string, format: date }
         - in: query
           name: sort

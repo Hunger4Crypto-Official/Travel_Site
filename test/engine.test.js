@@ -5,6 +5,7 @@ import { MockProvider } from '../src/providers/mockProvider.js';
 import { AirportInfoProvider } from '../src/providers/airportInfoProvider.js';
 import { BaseProvider } from '../src/providers/baseProvider.js';
 import { rankOffers } from '../src/engine/ranking.js';
+import { ProviderBudget } from '../src/engine/providerBudget.js';
 import { stableCacheKey, validateQuery } from '../src/engine/queryValidation.js';
 import { MemoryCache } from '../src/utils/cache.js';
 import { CurrencyConverter } from '../src/utils/currency.js';
@@ -498,7 +499,7 @@ test('flexibleSearch clamps flex to 1-7 and defaults a bad value to 3', async ()
   assert.equal(def.calendar.length, 7); // 3 each side + center
 });
 
-test('flexibleSearch requires a center date and rate-limits the whole calendar once', async () => {
+test('flexibleSearch requires a center date and is rate limited', async () => {
   const engine = new TravelEngine({ providers: [new MockProvider({ name: 'demo' })] });
   await assert.rejects(
     () => engine.flexibleSearch('flights', { from: 'LAX', to: 'JFK' }, {}),
@@ -513,6 +514,75 @@ test('flexibleSearch requires a center date and rate-limits the whole calendar o
     () => limited.flexibleSearch('flights', { from: 'LAX', to: 'JFK', date: isoIn(20) }, {}),
     (err) => err.statusCode === 429
   );
+});
+
+test('flexibleSearch charges one rate-limit token per day searched', async () => {
+  const query = { from: 'LAX', to: 'JFK', date: isoIn(30) };
+  const engine = (capacity) => new TravelEngine({
+    providers: [new MockProvider({ name: 'demo' })],
+    limiter: new KeyedRateLimiter({ capacity, refillPerMinute: 60 })
+  });
+
+  const roomy = engine(20);
+  await roomy.flexibleSearch('flights', query, { clientKey: 'a' }, { flexDays: 7 }); // 15 days
+  await roomy.search('flights', query, { clientKey: 'a' });
+  await assert.rejects(
+    () => roomy.flexibleSearch('flights', query, { clientKey: 'a' }, { flexDays: 7 }),
+    (err) => err.statusCode === 429 && err.retryAfter === 14
+  );
+  // A bucket smaller than the window is emptied, never made impossible to use.
+  const small = engine(5);
+  assert.equal((await small.flexibleSearch('flights', query, { clientKey: 'a' }, { flexDays: 7 })).calendar.length, 15);
+  await assert.rejects(() => small.search('flights', query, { clientKey: 'a' }), (err) => err.statusCode === 429);
+});
+
+// ---- provider quota ---------------------------------------------------------
+
+function countingProvider({ metered = false } = {}) {
+  const provider = new FixedPriceProvider('counted', [
+    { id: 'c1', type: 'flights', price: { amount: 200, total: 200, currency: 'USD' }, freshness: 'live', score: 1 },
+    { id: 'c2', type: 'flights', price: { amount: 300, total: 300, currency: 'USD' }, freshness: 'live', score: 9 }
+  ]);
+  if (metered) provider.apiKey = 'metered';
+  const search = provider.search.bind(provider);
+  provider.calls = 0;
+  provider.search = async (...args) => { provider.calls += 1; await new Promise((resolve) => setImmediate(resolve)); return search(...args); };
+  return provider;
+}
+
+test('parameters that do not change the question reuse one provider call', async () => {
+  const provider = countingProvider();
+  const engine = new TravelEngine({ providers: [provider] });
+  const base = { from: 'LAX', to: 'JFK' };
+  for (const junk of ['1', '2', '3']) await engine.search('flights', { ...base, junk });
+  await engine.search('flights', { from: 'lax', to: 'jfk', adults: '1' });
+  const limited = await engine.search('flights', { ...base, limit: '1' });
+  const scored = await engine.search('flights', { ...base, sort: 'score' });
+  assert.equal(provider.calls, 1);
+
+  // Each caller still gets its own view of the shared result.
+  assert.deepEqual([limited.count, limited.total, limited.query.limit], [1, 2, '1']);
+  assert.deepEqual([scored.sort, scored.offers[0].id], ['score', 'c2']);
+  assert.equal((await engine.search('flights', base)).offers[0].id, 'c1');
+});
+
+test('identical searches that arrive together are merged', async () => {
+  const provider = countingProvider();
+  const engine = new TravelEngine({ providers: [provider] });
+  const results = await Promise.all([1, 2, 3].map(() => engine.search('flights', { from: 'LAX', to: 'JFK' })));
+  assert.equal(provider.calls, 1);
+  assert.deepEqual(results.map((result) => result.count), [2, 2, 2]);
+});
+
+test('a metered provider stops at its daily limit and says so', async () => {
+  const metered = countingProvider({ metered: true });
+  const engine = new TravelEngine({ providers: [metered, new MockProvider({ name: 'demo' })], budget: new ProviderBudget({ limitPerDay: 2 }) });
+  await engine.search('flights', { from: 'LAX', to: 'JFK' });
+  await engine.search('flights', { from: 'LAX', to: 'SFO' });
+  const over = await engine.search('flights', { from: 'LAX', to: 'SEA' });
+  assert.equal(metered.calls, 2);
+  assert.deepEqual(over.providers.find((provider) => provider.provider === 'counted'), { provider: 'counted', status: 'error', error: 'daily_limit' });
+  assert.equal(over.offers.length, 3); // free sources keep answering
 });
 
 test('flexibleSearch reports when no date in the window has a priced offer', async () => {

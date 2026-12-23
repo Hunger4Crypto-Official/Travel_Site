@@ -2,6 +2,7 @@ import { rankOffers } from './ranking.js';
 import { comparableAmount } from './normalizers.js';
 import { dedupeOffers } from './dedupe.js';
 import { stableCacheKey, validateQuery } from './queryValidation.js';
+import { ProviderBudget } from './providerBudget.js';
 import { ProviderCircuitBreaker } from './providerCircuitBreaker.js';
 import { MemoryCache } from '../utils/cache.js';
 import { KeyedRateLimiter } from '../utils/rateLimit.js';
@@ -19,6 +20,7 @@ export class TravelEngine {
     limiter = new KeyedRateLimiter(),
     metrics = new MetricsRegistry(),
     circuitBreaker = new ProviderCircuitBreaker(),
+    budget = new ProviderBudget(),
     maxQueryLength = 120,
     currencyConverter = null,
     baseCurrency = null,
@@ -32,6 +34,7 @@ export class TravelEngine {
     this.limiter = limiter;
     this.metrics = metrics;
     this.circuitBreaker = circuitBreaker;
+    this.budget = budget;
     this.maxQueryLength = maxQueryLength;
     this.currencyConverter = currencyConverter;
     this.baseCurrency = baseCurrency ? baseCurrency.toUpperCase() : null;
@@ -66,42 +69,44 @@ export class TravelEngine {
     // traffic is shed as early and cheaply as possible.
     this.consumeRateLimit(type, context);
     const validatedQuery = validateQuery(type, query, { maxQueryLength: this.maxQueryLength });
-    return this.runCached(type, validatedQuery);
+    return this.present(await this.runCached(type, validatedQuery), validatedQuery);
   }
 
-  consumeRateLimit(type, context = {}) {
+  consumeRateLimit(type, context = {}, tokens = 1) {
     const clientKey = context.clientKey || 'global';
-    if (!this.limiter.consume(clientKey)) {
+    if (!this.limiter.consume(clientKey, tokens)) {
       this.metrics.increment('search.rate_limited', { type });
       const err = new Error('Rate limit exceeded');
       err.statusCode = 429;
-      err.retryAfter = typeof this.limiter.retryAfterSeconds === 'function' ? this.limiter.retryAfterSeconds() : 60;
+      err.retryAfter = typeof this.limiter.retryAfterSeconds === 'function' ? this.limiter.retryAfterSeconds(tokens) : 60;
       err.publicDetails = { retryAfter: err.retryAfter };
       throw err;
     }
   }
 
-  // Cache-aware execution shared by search() and the flexible-date calendar, so
-  // a date already fetched by a normal search is reused by the calendar and vice
-  // versa. Assumes the query is already validated.
+  // Cache-aware execution shared by search(), the flexible-date calendar, and
+  // the alert sweep, so a date one of them fetched is reused by the others.
+  // Identical searches that arrive together share one round of provider calls.
+  // Assumes the query is already validated.
   async runCached(type, validatedQuery) {
-    const cacheKey = stableCacheKey(type, validatedQuery);
-    const cached = this.cache.get(cacheKey);
-    if (cached !== undefined) {
-      this.metrics.increment('search.cache_hit', { type });
-      return cached;
-    }
-    this.metrics.increment('search.cache_miss', { type });
-    const startedAt = Date.now();
-    const value = await this.executeSearch(type, validatedQuery);
-    this.metrics.observe('search.duration_ms', Date.now() - startedAt, { type });
-    return this.cache.set(cacheKey, value);
+    let loaded = false;
+    const result = await this.cache.remember(stableCacheKey(type, validatedQuery), async () => {
+      loaded = true;
+      this.metrics.increment('search.cache_miss', { type });
+      const startedAt = Date.now();
+      const value = await this.executeSearch(type, validatedQuery);
+      this.metrics.observe('search.duration_ms', Date.now() - startedAt, { type });
+      return value;
+    });
+    if (!loaded) this.metrics.increment('search.cache_hit', { type });
+    return result;
   }
 
   // Flexible-date price calendar: fans a flight search across date +/- flexDays
   // (clamped to today onward) and returns the cheapest comparable total per day
-  // so a traveler can see whether a nearby date is cheaper. One rate-limit token
-  // covers the whole calendar; per-day results are cache-shared with search().
+  // so a traveler can see whether a nearby date is cheaper. Each day is a search
+  // of its own and costs one rate-limit token; per-day results are cache-shared
+  // with search().
   async flexibleSearch(type, query = {}, context = {}, { flexDays } = {}) {
     this.consumeRateLimit(type, context);
     const base = validateQuery(type, query, { maxQueryLength: this.maxQueryLength });
@@ -110,10 +115,14 @@ export class TravelEngine {
     }
     const flex = clampFlex(flexDays);
     const dates = dateWindow(base.date, flex, Date.now());
+    // The first day was paid for above. Never ask for more than a full bucket
+    // holds, or a small limit would refuse every calendar for good.
+    const rest = Math.min(dates.length, this.limiter.capacity) - 1;
+    if (rest > 0) this.consumeRateLimit(type, context, rest);
 
     const calendar = [];
     for (const date of dates) {
-      const result = await this.runCached(type, { ...base, date });
+      const result = this.present(await this.runCached(type, { ...base, date }), base);
       const cheapest = result.cheapest
         ? {
           total: result.cheapest.price.total,
@@ -137,10 +146,22 @@ export class TravelEngine {
     };
   }
 
+  // Asks every available provider and returns the merged result that is cached.
+  // present() turns it into a response.
   async executeSearch(type, query) {
-    const activeProviders = this.providers.filter((provider) => (
-      provider.ready && provider.supports(type) && this.circuitBreaker.canCall(provider.name)
-    ));
+    const activeProviders = [];
+    const skippedProviders = [];
+    for (const provider of this.providers) {
+      if (!provider.ready || !provider.supports(type)) continue;
+      if (!this.circuitBreaker.canCall(provider.name)) {
+        skippedProviders.push({ provider: provider.name, offers: [], error: 'unavailable' });
+      } else if (provider.metered && !this.budget.take(provider.name)) {
+        this.metrics.increment('provider.daily_limit', { provider: provider.name, type });
+        skippedProviders.push({ provider: provider.name, offers: [], error: 'daily_limit' });
+      } else {
+        activeProviders.push(provider);
+      }
+    }
 
     const settled = await Promise.allSettled(activeProviders.map((provider) => this.searchProvider(provider, type, query)));
 
@@ -148,29 +169,31 @@ export class TravelEngine {
       ? result.value
       : { provider: result.reason?.provider || 'unknown', offers: [], error: result.reason?.category || classifyProviderError(result.reason) });
 
-    const skippedProviders = this.providers
-      .filter((provider) => provider.ready && provider.supports(type) && !this.circuitBreaker.canCall(provider.name))
-      .map((provider) => ({ provider: provider.name, offers: [], error: 'unavailable' }));
-
     const allResults = [...providerResults, ...skippedProviders];
     const rawOffers = allResults.flatMap((result) => result.offers);
     const normalizedOffers = await this.applyCurrency(rawOffers);
-
-    // Collapse the same product from multiple providers, then rank the survivors.
-    const deduped = dedupeOffers(normalizedOffers);
-    const ranked = rankOffers(deduped, { sort: query.sort });
-
-    const limit = clampLimit(query.limit);
-    const offers = limit ? ranked.slice(0, limit) : ranked;
 
     // Summaries are computed over every offer (pre-dedup) so each provider's best
     // price is represented even when it was merged into another offer's alternatives.
     const summary = summarizePrices(normalizedOffers);
 
-    const attempted = allResults.length;
-    const errored = allResults.filter((result) => result.error).length;
-    const priceContext = this.recordAndContextualize(type, query, normalizedOffers, summary);
+    return {
+      type,
+      // Collapse the same product from multiple providers.
+      offers: dedupeOffers(normalizedOffers),
+      summary,
+      priceContext: this.recordAndContextualize(type, query, normalizedOffers, summary),
+      providers: allResults.map(({ provider, error }) => (
+        error ? { provider, status: 'error', error } : { provider, status: 'success' }
+      ))
+    };
+  }
 
+  // Ranks and limits a cached result the way this caller asked for it.
+  present({ type, offers: found, summary, priceContext, providers }, query) {
+    const ranked = rankOffers(found, { sort: query.sort });
+    const offers = query.limit ? ranked.slice(0, Number(query.limit)) : ranked;
+    const errored = providers.filter((provider) => provider.error).length;
     return {
       query,
       sort: query.sort || 'price',
@@ -184,10 +207,8 @@ export class TravelEngine {
       bestByProvider: summary.bestByProvider,
       ...(priceContext ? { priceContext } : {}),
       offers,
-      providers: allResults.map(({ provider, error }) => (
-        error ? { provider, status: 'error', error } : { provider, status: 'success' }
-      )),
-      ...(buildMessage(type, ranked.length, summary, { attempted, errored }))
+      providers,
+      ...(buildMessage(type, ranked.length, summary, { attempted: providers.length, errored }))
     };
   }
 
@@ -305,7 +326,7 @@ export class TravelEngine {
     for (const watch of watches) {
       try {
         const validated = validateQuery(watch.type, watch.query, { maxQueryLength: this.maxQueryLength });
-        const result = await this.runCached(watch.type, validated);
+        const result = this.present(await this.runCached(watch.type, validated), validated);
         const total = result.cheapest ? result.cheapest.price.total : null;
         const patch = { lastCheckedAt: Date.now(), lastPrice: total };
         const below = total !== null && watch.threshold !== null && total <= watch.threshold;
@@ -461,12 +482,6 @@ function alertPayload(watch, total, result) {
     currency: result.currency,
     cheapest: result.cheapest
   };
-}
-
-function clampLimit(value) {
-  // validateQuery has already guaranteed a 1-50 integer when limit is present.
-  if (value === undefined || value === null || value === '') return null;
-  return Number.parseInt(value, 10);
 }
 
 // Flex window is a convenience, so an out-of-range value is clamped (1-7 days

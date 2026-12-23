@@ -11,6 +11,11 @@ export class BaseProvider {
     return this.enabled;
   }
 
+  // True when calls count against a paid or limited allowance.
+  get metered() {
+    return Boolean(this.apiKey);
+  }
+
   supports() {
     return false;
   }

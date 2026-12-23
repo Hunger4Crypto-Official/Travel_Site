@@ -6,38 +6,51 @@ const requiredFields = {
   tracking: ['icao24']
 };
 
-const knownFields = new Set([
-  'from', 'to', 'date', 'returnDate', 'adults', 'children', 'cabin',
-  'city', 'cityCode', 'checkin', 'checkout', 'rooms',
-  'code', 'icao24', 'sort', 'limit'
-]);
+// Everything a search may ask for, per vertical. Other parameters are dropped:
+// they would change nothing except the cache key, and so buy the same provider
+// call again.
+const searchFields = {
+  flights: ['from', 'to', 'date', 'returnDate', 'adults', 'children', 'cabin'],
+  hotels: ['city', 'cityCode', 'checkin', 'checkout', 'rooms', 'adults', 'children'],
+  cars: ['city', 'date', 'dropoff'],
+  airports: ['code'],
+  tracking: ['icao24']
+};
+// These only change how a result is shown.
+const viewFields = ['sort', 'limit'];
+
+const upperCaseFields = new Set(['from', 'to', 'code', 'cityCode']);
+const lowerCaseFields = new Set(['icao24', 'cabin']);
+const cabins = ['economy', 'premium_economy', 'business', 'first'];
+// 8 is the most travelers or rooms any provider here accepts.
+const integerRanges = { limit: [1, 50], adults: [1, 8], children: [0, 8], rooms: [1, 8] };
+// What a search means when these are left out.
+export const searchDefaults = Object.freeze({ adults: '1', children: '0', rooms: '1', cabin: 'economy' });
 
 const cityCodeFields = new Set(['cityCode']);
-const integerFields = new Set(['adults', 'children', 'rooms', 'limit']);
-
-const dateFields = new Set(['date', 'returnDate', 'checkin', 'checkout']);
+const dateFields = new Set(['date', 'returnDate', 'checkin', 'checkout', 'dropoff']);
 
 export function validateQuery(type, query = {}, { maxQueryLength = 120, maxParams = 24, now = Date.now() } = {}) {
-  const normalized = normalizeQuery(query);
-  const todayIso = new Date(now).toISOString().slice(0, 10);
-
-  const entries = Object.entries(normalized);
+  const entries = Object.entries(query);
   if (entries.length > maxParams) {
     throwBadRequest(`Too many query parameters (max ${maxParams})`, { type, maxParams });
   }
+  // Every parameter is length-capped, used or not.
+  for (const [key, value] of entries) {
+    if (String(value).length > maxQueryLength) {
+      throwBadRequest(`Query parameter is too long: ${key}`, { type, field: key, maxQueryLength });
+    }
+  }
+
+  const normalized = normalizeQuery(type, query);
+  const todayIso = new Date(now).toISOString().slice(0, 10);
 
   const missing = (requiredFields[type] || []).filter((field) => !normalized[field]);
   if (missing.length > 0) {
     throwBadRequest(`Missing required query parameter${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}`, { type, missing });
   }
 
-  for (const [key, value] of entries) {
-    // Length-cap every parameter (known or not) so unknown fields cannot bloat
-    // the request, the cache key, or downstream serialization.
-    if (String(value).length > maxQueryLength) {
-      throwBadRequest(`Query parameter is too long: ${key}`, { type, field: key, maxQueryLength });
-    }
-    if (!knownFields.has(key)) continue;
+  for (const [key, value] of Object.entries(normalized)) {
     if (dateFields.has(key)) {
       if (!isIsoDate(value)) {
         throwBadRequest(`Invalid date format for ${key}. Expected YYYY-MM-DD`, { type, field: key });
@@ -48,22 +61,24 @@ export function validateQuery(type, query = {}, { maxQueryLength = 120, maxParam
         throwBadRequest(`${key} cannot be in the past (today is ${todayIso})`, { type, field: key, today: todayIso });
       }
     }
-    if (cityCodeFields.has(key) && !/^[A-Za-z]{3}$/.test(String(value))) {
+    if (cityCodeFields.has(key) && !/^[A-Z]{3}$/.test(value)) {
       throwBadRequest(`Invalid ${key}. Expected a 3-letter city/location code`, { type, field: key });
     }
-    if (integerFields.has(key)) {
-      if (!/^\d+$/.test(String(value))) {
+    if (integerRanges[key]) {
+      if (!/^\d+$/.test(value)) {
         throwBadRequest(`Invalid ${key}. Expected a non-negative integer`, { type, field: key });
       }
-      // limit has an explicit documented range; enforce it here so the OpenAPI
-      // contract (1-50) and the runtime behavior cannot drift apart.
-      if (key === 'limit') {
-        const n = Number(value);
-        if (n < 1 || n > 50) {
-          throwBadRequest('Invalid limit. Expected an integer from 1 to 50', { type, field: 'limit', min: 1, max: 50 });
-        }
+      // Refused rather than left to a provider, which would quietly price a
+      // smaller party than the one asked for.
+      const [min, max] = integerRanges[key];
+      if (Number(value) < min || Number(value) > max) {
+        throwBadRequest(`Invalid ${key}. Expected an integer from ${min} to ${max}`, { type, field: key, min, max });
       }
     }
+  }
+
+  if (normalized.cabin && !cabins.includes(normalized.cabin)) {
+    throwBadRequest(`Invalid cabin. Expected one of: ${cabins.join(', ')}`, { type, field: 'cabin', allowed: cabins });
   }
 
   if (normalized.sort && !['price', 'score'].includes(normalized.sort)) {
@@ -88,17 +103,38 @@ export function validateQuery(type, query = {}, { maxQueryLength = 120, maxParam
   return normalized;
 }
 
+// Identifies what providers would be asked. Sorting and limiting happen after
+// the cache, and a default counts the same whether it was sent or left out.
 export function stableCacheKey(type, query = {}) {
-  const sortedQuery = Object.fromEntries(Object.entries(normalizeQuery(query)).sort(([a], [b]) => a.localeCompare(b)));
-  return JSON.stringify({ type, query: sortedQuery });
+  const asked = Object.entries(normalizeQuery(type, query))
+    .filter(([key, value]) => !viewFields.includes(key) && value !== searchDefaults[key])
+    .map(([key, value]) => [key, key === 'city' ? value.toLowerCase() : value])
+    .sort(([a], [b]) => a.localeCompare(b));
+  return JSON.stringify({ type, query: Object.fromEntries(asked) });
 }
 
-function normalizeQuery(query) {
-  return Object.fromEntries(Object.entries(query).map(([key, value]) => [key, typeof value === 'string' ? value.trim() : value]));
+// Keeps the fields this vertical uses, each as a string in one canonical form,
+// so that equal searches look equal.
+function normalizeQuery(type, query) {
+  const normalized = {};
+  for (const field of [...(searchFields[type] || []), ...viewFields]) {
+    const value = query[field];
+    if (value === undefined || value === null) continue;
+    if (typeof value === 'object') throwBadRequest(`Invalid ${field}. Expected a single value`, { type, field });
+    normalized[field] = canonical(field, String(value).trim().replace(/\s+/g, ' '));
+  }
+  return normalized;
+}
+
+function canonical(field, text) {
+  if (upperCaseFields.has(field)) return text.toUpperCase();
+  if (lowerCaseFields.has(field)) return text.toLowerCase();
+  if (integerRanges[field] && /^\d+$/.test(text)) return String(Number(text));
+  return text;
 }
 
 function validateAirportCode(field, value, type) {
-  if (!/^[A-Z]{3,4}$/.test(String(value).toUpperCase())) {
+  if (!/^[A-Z]{3,4}$/.test(value)) {
     throwBadRequest(`Invalid airport code for ${field}. Expected 3-4 letters`, { type, field });
   }
 }

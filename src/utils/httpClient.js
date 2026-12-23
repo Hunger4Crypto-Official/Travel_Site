@@ -2,6 +2,12 @@
 // Centralizing fetch here keeps timeout handling, error shaping, and response
 // size limits consistent and reviewable in one place.
 
+import { brand } from '../config/brand.js';
+
+// Says who is calling and where to reach us. Wikimedia requires this and may
+// block generic agents, and other free sources ask for it.
+const DEFAULT_USER_AGENT = `TheTravelClub/${brand.apiVersion} (+https://github.com/Hunger4Crypto-Official/Travel_Site)`;
+
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024; // 2 MiB ceiling guards against memory-exhaustion from a hostile/buggy upstream.
 
 export class HttpError extends Error {
@@ -19,9 +25,10 @@ export async function fetchJson(url, {
   headers = {},
   method = 'GET',
   body = null,
-  maxBytes = DEFAULT_MAX_BYTES
+  maxBytes = DEFAULT_MAX_BYTES,
+  redirect
 } = {}) {
-  const text = await fetchText(url, { fetchImpl, timeoutMs, headers, method, body, maxBytes });
+  const text = await fetchText(url, { fetchImpl, timeoutMs, headers, method, body, maxBytes, redirect });
   if (text === '') return null;
   try {
     return JSON.parse(text);
@@ -30,41 +37,56 @@ export async function fetchJson(url, {
   }
 }
 
+// `redirect: 'manual'` reports a redirect as a failed request instead of
+// following it. Use it whenever the target came from a user.
 export async function fetchText(url, {
   fetchImpl = globalThis.fetch,
   timeoutMs,
   headers = {},
   method = 'GET',
   body = null,
-  maxBytes = DEFAULT_MAX_BYTES
+  maxBytes = DEFAULT_MAX_BYTES,
+  redirect = 'follow'
 } = {}) {
   if (typeof fetchImpl !== 'function') {
     throw new HttpError('No fetch implementation available', { statusCode: 500 });
   }
 
+  // One deadline covers the whole exchange, from connecting to the last byte of
+  // the body, so an upstream that stalls halfway is cut off too.
   const controller = new AbortController();
   const timer = Number.isFinite(timeoutMs) && timeoutMs > 0
     ? setTimeout(() => controller.abort(), timeoutMs)
     : null;
 
-  let response;
   try {
-    response = await fetchImpl(url, { method, headers, body, signal: controller.signal });
+    const response = await fetchImpl(url, {
+      method,
+      headers: { 'user-agent': userAgent(), ...headers },
+      body,
+      redirect,
+      signal: controller.signal
+    });
+    if (!response.ok) {
+      throw new HttpError(`Upstream request failed with status ${response.status}`, { statusCode: response.status });
+    }
+    return await readCapped(response, maxBytes);
   } catch (err) {
-    if (err?.name === 'AbortError') {
+    if (err instanceof HttpError) throw err;
+    if (controller.signal.aborted || err?.name === 'AbortError') {
       throw new HttpError(`Upstream request timed out after ${timeoutMs}ms`, { statusCode: 504, cause: err });
     }
     throw new HttpError('Upstream request failed', { statusCode: 502, cause: err });
   } finally {
     if (timer) clearTimeout(timer);
+    // Drops the connection when we stopped early; a no-op after a full read.
+    controller.abort();
   }
+}
 
-  if (!response.ok) {
-    throw new HttpError(`Upstream request failed with status ${response.status}`, { statusCode: response.status });
-  }
-
-  const text = await readCapped(response, maxBytes);
-  return text;
+// Read per call: .env is loaded after this module is.
+function userAgent() {
+  return process.env.OUTBOUND_USER_AGENT?.trim() || DEFAULT_USER_AGENT;
 }
 
 async function readCapped(response, maxBytes) {

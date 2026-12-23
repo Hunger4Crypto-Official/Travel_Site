@@ -4,9 +4,20 @@ on:
   push:
   pull_request:
 
+# The jobs only read the repository.
+permissions:
+  contents: read
+
+# A newer commit on a branch replaces the run of the older one. Every commit on
+# main keeps its own result.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16-alpine
@@ -24,14 +35,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version:
-          - 22
+        # The oldest version package.json allows, and the one the image runs.
+        node-version: [22, 24]
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
@@ -39,28 +52,28 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Lint (node --check over the tree)
+      - name: Lint
         run: npm run lint
 
       - name: Test with coverage
         env:
           # Without this the Postgres tests skip themselves.
           TEST_DATABASE_URL: postgres://travel:travel@127.0.0.1:5432/travel_test
-        run: node --test --experimental-test-coverage
-
-      - name: Dependency audit (best effort)
-        run: npm audit --omit=dev || true
+        run: npm run coverage
 
   browser:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Install dependencies
@@ -74,6 +87,7 @@ jobs:
 
   image:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       # Throwaway values for this run only.
       SESSION_SECRET: ci-only-session-secret
@@ -81,16 +95,46 @@ jobs:
       POSTGRES_PASSWORD: cionly
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js for the checks
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
 
       - name: Build the image and start it with Postgres until healthy
         run: docker compose up --build --detach --wait --wait-timeout 180
 
-      - name: The container serves its API specification
-        run: |
-          curl --fail --silent --show-error --output openapi.txt http://127.0.0.1:3000/openapi.yaml
-          grep --quiet '^openapi:' openapi.txt
+      - name: The container answers, malformed requests included
+        run: node scripts/smokeServer.js http://127.0.0.1:3000
 
       - name: Container logs
         if: failure()
         run: docker compose logs
+
+  # On its own, so that a newly published advisory is not mistaken for a broken
+  # build. Anything known in what production installs fails it; for development
+  # tools, only high and critical.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Production dependencies
+        run: npm audit --omit=dev
+
+      - name: Development dependencies
+        run: npm audit --audit-level=high

@@ -1,6 +1,9 @@
 # THE Travel Club - production image
 # No build step and one pure-JavaScript dependency, so a single stage is enough.
-FROM node:22-alpine
+#
+# The digest fixes exactly what is built, so it also has to be moved by hand to
+# pick up security fixes: see "Updating the base image" in docs/deployment.md.
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 
 # Fail fast and predictably in production.
 ENV NODE_ENV=production

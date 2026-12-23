@@ -30,7 +30,6 @@ services:
       ALERTS_FILE: /app/data/alerts.jsonl
       PRICE_HISTORY_FILE: /app/data/price-history.jsonl
       AUDIT_LOG_FILE: /app/data/audit.jsonl
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       # Secrets - set stable values in production (do not rely on defaults).
       SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET}
       OFFER_SIGNING_SECRET: ${OFFER_SIGNING_SECRET:?set OFFER_SIGNING_SECRET}
@@ -62,16 +61,17 @@ services:
       VAPID_SUBJECT: ${VAPID_SUBJECT:-}
       # CORS and trusted-proxy configuration.
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
+      # Closes /ready and /metrics, and search for visitors who are not signed in.
+      API_KEYS: ${API_KEYS:-}
       TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}
     volumes:
       - app-data:/app/data
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
-        condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      # With API_KEYS set, /ready answers only a request that carries one.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ready',{headers:{'x-api-key':(process.env.API_KEYS||'').split(',')[0].trim()}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -92,19 +92,6 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
-
-  # Reserved for a future distributed rate limiter (today rate limiting is
-  # in-process). Wiring it in lets multiple `app` instances share limit state.
-  redis:
-    image: redis:7-alpine
-    restart: unless-stopped
-    command: ["redis-server", "--save", "\"\"", "--appendonly", "no"]
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 5s
 
 volumes:
   app-data:

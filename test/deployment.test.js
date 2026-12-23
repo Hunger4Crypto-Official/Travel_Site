@@ -2,7 +2,10 @@
 // image for real (the "image" job).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
+import { startServer } from './helpers/serverProcess.js';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -43,4 +46,33 @@ test('compose is private by default and has no built-in secrets', () => {
 
 test('the image build stops when its dependencies cannot be installed', () => {
   assert.match(read('Dockerfile'), /^RUN npm ci --omit=dev$/m);
+});
+
+test('the image, CI, and package.json agree on Node.js, and the image is pinned', () => {
+  const [, major] = read('Dockerfile').match(/^FROM node:(\d+)\.\d+\.\d+-alpine@sha256:[0-9a-f]{64}$/m);
+  const [, oldest] = JSON.parse(read('package.json')).engines.node.match(/^>=(\d+)$/);
+  const ci = read('.github/workflows/ci.yml');
+  assert.match(ci, new RegExp(`node-version: \\[${oldest}, ${major}\\]`));
+  for (const [, version] of ci.matchAll(/node-version: (\d+)/g)) assert.equal(version, major);
+});
+
+test('CI only reads the repository, and no step ignores a failure', () => {
+  const ci = read('.github/workflows/ci.yml');
+  assert.match(ci, /^permissions:\n {2}contents: read\n\n/m);
+  assert.doesNotMatch(ci, /\|\| true|continue-on-error/);
+  assert.match(ci, /run: npm audit --omit=dev$/m);
+});
+
+test('the health check of the container still works once API keys protect /ready', async () => {
+  const command = JSON.parse(read('docker-compose.yml').match(/test: (\["CMD", "node".*\])$/m)[1]);
+  for (const env of [{}, { API_KEYS: 'first-example-key, second-example-key' }]) {
+    const server = await startServer(env);
+    try {
+      const script = command[3].replace('http://127.0.0.1:3000', server.base);
+      const [code] = await once(spawn(process.execPath, ['-e', script], { env }), 'exit');
+      assert.equal(code, 0, JSON.stringify(env));
+    } finally {
+      await server.stop();
+    }
+  }
 });

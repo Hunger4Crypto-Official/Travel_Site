@@ -32,8 +32,10 @@ FTC enforcement (ROSCA/Section 5; the $2.5B Amazon Prime settlement) targets "ma
 - **Bookings:** `order.cancellationPolicy` is stated upfront on the checkout sheet, and a booking is
   cancelled with a single `DELETE /v1/orders/<id>` from the Trips tab. Any refund is returned and
   shown to the member.
-- **Membership:** `POST /v1/billing/cancel` cancels and downgrades immediately, from the same
-  Account screen where a member subscribed. No retention maze.
+- **Membership:** the price, the monthly renewal, and the cancellation terms are shown next to the
+  button that agrees to them, before the payment page. `POST /v1/billing/cancel` cancels and
+  downgrades immediately, from the same Account screen, after one confirmation that says what ends
+  and that the month already paid is not refunded. No retention maze.
 
 ## 4. Membership travel-club red flags (avoided by design)
 
@@ -55,18 +57,18 @@ this section describes the model for when it opens.
 
 The club uses a **managed-booking** model: the aggregator (Duffel for flights, a bedbank such as
 Hotelbeds for hotels) is the merchant of record for the trip and carries ticketing, refund, and the
-bulk of PCI liability. For membership subscriptions, **Stripe** is the merchant of record and card
-data flows to Stripe, never through or into our storage.
+bulk of PCI liability. For membership subscriptions the club itself is the seller and **Stripe**
+processes the payment: cards are entered on Stripe's page, never through or into our storage.
 
 - We store **no card numbers.** The only PII we hold is a member email and a `scrypt` password hash
   (per-user salt, `node:crypto`); the hash never appears in any API response.
-- Webhooks are signature-verified (HMAC-SHA256 over the raw body with a timestamp tolerance) when a
-  secret is configured.
+- Webhooks are always signature-verified (HMAC-SHA256 over the raw body with a timestamp tolerance).
 - Outbound webhook delivery for price alerts is off by default. When enabled it reaches public
   addresses only (checked again after DNS resolution), never follows a redirect, and needs `https`
   in production.
 - Browser notifications for price watches are opt-in per watch and off without a VAPID key pair. The
   message is empty; the browser's push service sees only that one was sent.
+- Real membership charges are refused until `docs/going-live.md` is complete, even with live keys set.
 - **Before going live** you must still complete the applicable Stripe SAQ, confirm your merchant
   agreements, and check **Seller of Travel** registration (California, Florida, Washington, Hawaii
   and others require it for sellers of travel). The managed-booking model reduces but does not by
@@ -117,8 +119,8 @@ A follow-up pass then closed the remaining residuals:
   second).
 - **CSRF defense-in-depth.** A cross-origin mutating request that carries a session cookie is
   rejected (Origin allow-list / same-origin check), on top of the `SameSite=Lax` cookie.
-- **Sandbox tier lockout.** In production the sandbox payment gateway can no longer grant a paid
-  tier; a partially configured deployment refuses to hand out free memberships (`503`).
+- **Sandbox tier lockout.** In production neither the sandbox gateway nor a Stripe test key can grant a
+  paid tier (`503`), and with any Stripe key a tier follows only from a paid subscription.
 
 The single item that still needs external infrastructure is **email-verification-based
 non-enumeration** (signup currently reveals whether an email is registered); it is mitigated by rate

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AccountStore } from '../../src/accounts/accountStore.js';
 import { createBillingService } from '../../src/billing/index.js';
+import { fakeStripe } from '../helpers/fakeStripe.js';
 
 const baseConfig = {
   billingEnabled: true, stripeSecretKey: null, stripeWebhookSecret: null,
@@ -15,25 +16,26 @@ test('createBillingService returns null when disabled or without an account stor
   assert.equal(svc.gateway.live, false);
 });
 
-test('a live gateway routes calls through the injected fetch with a timeout', async () => {
-  const captured = [];
-  const fakeFetch = async (url, opts) => {
-    captured.push({ url, opts });
-    if (url.endsWith('/customers')) return { id: 'cus_1' };
-    if (url.endsWith('/subscriptions')) return { id: 'sub_1', status: 'active', current_period_end: 1000 };
-    return {};
-  };
+test('a Stripe test key works outside production, through the injected fetch with a timeout', async () => {
+  const stripe = fakeStripe();
+  const timeouts = new Set();
   const store = new AccountStore({});
   const user = store.create({ email: 'a@b.com', passwordHash: 'h' });
-  const svc = createBillingService(
-    { ...baseConfig, stripeSecretKey: 'sk_test', stripePriceSilver: 'price_s', stripePriceGold: 'price_g' },
-    store,
-    { fetchJson: fakeFetch }
-  );
-  assert.equal(svc.gateway.live, true);
-  const result = await svc.subscribe(user, 'gold');
-  assert.equal(result.member.tier, 'gold');
-  assert.ok(captured.some((c) => c.url.endsWith('/customers')));
-  assert.ok(captured.some((c) => c.url.endsWith('/subscriptions')));
-  assert.ok(captured.every((c) => c.opts.timeoutMs === 8000));
+  const keys = { stripeSecretKey: 'sk_test_x', stripeWebhookSecret: 'whsec_x', stripePriceSilver: 'price_s', stripePriceGold: 'price_g', appUrl: 'http://localhost:3000' };
+  const svc = createBillingService({ ...baseConfig, ...keys }, store, { fetchJson: (url, options) => { timeouts.add(options.timeoutMs); return stripe.fetchJson(url, options); } });
+  assert.equal(svc.mode(), 'test');
+  assert.equal((await svc.subscribe(user, 'gold')).checkoutUrl, 'https://checkout.stripe.com/c/cs_1');
+  assert.deepEqual([...timeouts], [8000]);
+});
+
+test('live keys alone never open charging, in production or anywhere else', async () => {
+  const stripe = fakeStripe();
+  const store = new AccountStore({});
+  const user = store.create({ email: 'a@b.com', passwordHash: 'h' });
+  const keys = { stripeSecretKey: 'sk_live_x', stripeWebhookSecret: 'whsec_x', stripePriceSilver: 'price_s', stripePriceGold: 'price_g', appUrl: 'https://club.example' };
+  for (const nodeEnv of ['production', 'development']) {
+    const svc = createBillingService({ ...baseConfig, ...keys, nodeEnv }, store, { fetchJson: stripe.fetchJson });
+    await assert.rejects(() => svc.subscribe(user, 'gold'), (err) => err.statusCode === 503);
+  }
+  assert.deepEqual(stripe.calls, []);
 });

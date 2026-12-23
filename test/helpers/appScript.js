@@ -40,7 +40,10 @@ export function freezeClock(run, isoTime) {
 
 // `fields` holds the values document.getElementById(id).value should report;
 // `fetch` receives every request the app makes.
-export function loadApp({ fetch, fields = {} }) {
+// `search` is the query string of the page address; `visited` lists the addresses
+// the app sent the browser to. Timers do not run unless `runTimers` is set.
+export function loadApp({ fetch, fields = {}, search = '', runTimers = false }) {
+  const visited = [];
   const html = readFileSync(new URL('../../public/app.html', import.meta.url), 'utf8');
   const source = html.slice(html.lastIndexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>')).replace(/\nboot\(\);\s*$/, '\n');
   const body = new FakeNode();
@@ -61,11 +64,14 @@ export function loadApp({ fetch, fields = {} }) {
     navigator: {},
     localStorage: { getItem: () => null, setItem() {} },
     crypto: globalThis.crypto,
-    setTimeout: () => 0,
+    setTimeout: runTimers ? (fn) => setImmediate(fn) : () => 0,
+    URLSearchParams,
+    location: { search, pathname: '/app', assign: (url) => visited.push(url) },
+    history: { replaceState: (state, title, url) => { context.location.search = url.includes('?') ? url.slice(url.indexOf('?')) : ''; } },
     fetch
   });
   vm.runInContext(source, context);
-  return { app: context, body, node: () => new FakeNode(), run: (code) => vm.runInContext(code, context), setField: (id, value) => { context.document.getElementById(id).value = value; } };
+  return { app: context, body, visited, node: () => new FakeNode(), run: (code) => vm.runInContext(code, context), setField: (id, value) => { context.document.getElementById(id).value = value; } };
 }
 
 export const jsonResponse = (status, payload) => ({ ok: status < 400, status, json: async () => payload });

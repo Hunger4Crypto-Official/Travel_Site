@@ -17,9 +17,10 @@ which invalidates sessions and in-flight offers on every restart.
 | `DATABASE_URL` | Postgres connection string for members, orders, and points. Required in production unless the JSONL files below are set. |
 | `SESSION_SECRET` | Signs stateless session cookies. Must be stable across restarts and identical on every instance, or logins break. |
 | `OFFER_SIGNING_SECRET` | Signs bookable search offers so a client cannot tamper with a price or fabricate an offer at checkout. Must be stable and shared across instances. |
-| `STRIPE_SECRET_KEY` | Stripe merchant key (`sk_live_...`) for membership billing. |
-| `STRIPE_WEBHOOK_SECRET` | `whsec_...`; when set, incoming Stripe webhook signatures are verified. Set this in production so webhooks cannot be forged. |
-| `STRIPE_PRICE_SILVER` / `STRIPE_PRICE_GOLD` | Stripe Price ids for the membership tiers. |
+| `STRIPE_SECRET_KEY` | Stripe key for membership billing. Not needed yet: production refuses to charge until `docs/going-live.md` is done. |
+| `STRIPE_WEBHOOK_SECRET` | `whsec_...`; verifies incoming Stripe webhooks. Required next to a Stripe key: webhooks are the only thing that grants a tier. |
+| `STRIPE_PRICE_SILVER` / `STRIPE_PRICE_GOLD` | Stripe Price ids for the membership tiers. The amounts must match `src/accounts/membership.js`, which is what members are shown. |
+| `APP_URL` | Public address of the web app. Stripe sends members back to it after paying. |
 | `DUFFEL_TOKEN` | Flight booking credential (Duffel). Not needed yet: production refuses bookings until the adapter is finished. |
 | `HOTELBEDS_API_KEY` / `HOTELBEDS_SECRET` | Hotel content credentials. They enable hotel search; bookings stay refused, as above. |
 | `OPEN_METEO_API_KEY` | Paid Open-Meteo plan. Without it the concierge is off in production; see section 9 of `docs/compliance.md`. |

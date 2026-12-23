@@ -95,7 +95,10 @@ if (accountStore) {
 
 // Membership billing shares the account store so a subscription change updates
 // the member's tier directly.
-const billingService = createBillingService(config, accountStore);
+const billingService = createBillingService(config, accountStore, { logger });
+if (config.stripeSecretKey && billingService && !billingService.mode()) {
+  logger.warn('Stripe keys are set, but paid memberships stay off on this deployment; see docs/going-live.md');
+}
 // Loyalty shares the account store for member balances; booking awards points.
 const loyaltyService = createLoyaltyService(config, accountStore, storage);
 // Natural-language search assistant (local Ollama). Opt-in, off by default.

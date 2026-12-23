@@ -10,6 +10,7 @@ import { createDuffelAdapter } from '../src/booking/duffelAdapter.js';
 import { createStripeGateway } from '../src/billing/paymentGateway.js';
 import { BillingService } from '../src/billing/billingService.js';
 import { AccountStore } from '../src/accounts/accountStore.js';
+import { fakeStripe } from './helpers/fakeStripe.js';
 import { IdempotencyStore } from '../src/utils/idempotencyStore.js';
 
 const logger = { info() {}, warn() {}, error() {}, debug() {} };
@@ -135,16 +136,21 @@ test('a body that is not a JSON object is a 400', async () => {
 });
 
 test('the key reaches Stripe as a header per call, and Duffel as order metadata', async () => {
-  const sent = [];
-  const fetchJson = async (url, options) => { sent.push({ url, options }); return { id: 'x', status: 'active', data: {} }; };
+  const stripe = fakeStripe();
   const accounts = new AccountStore();
   const user = accounts.create({ email: 'a@example.com', passwordHash: 'h' });
-  const billing = new BillingService({ store: accounts, gateway: createStripeGateway({ secretKey: 'sk_test_x', fetchJson }), priceIds: { gold: 'price_g' } });
+  const billing = new BillingService({
+    store: accounts, gateway: createStripeGateway({ secretKey: 'sk_test_x', fetchJson: stripe.fetchJson }),
+    priceIds: { silver: 'price_s', gold: 'price_g' }, webhookSecret: 'whsec_x', appUrl: 'http://localhost:3000'
+  });
+  const keyOf = (path) => stripe.calls.filter((call) => call.method === 'POST' && call.path === path).at(-1).headers['Idempotency-Key'];
   await billing.subscribe(user, 'gold', { idempotencyKey: 'abc' });
-  assert.deepEqual(sent.map(({ options }) => options.headers['Idempotency-Key']), ['abc-customer', 'abc-subscription']);
-  await billing.subscribe(user, 'gold');
-  assert.equal('Idempotency-Key' in sent.at(-1).options.headers, false);
+  assert.equal(keyOf('/checkout/sessions'), 'abc-checkout');
+  await billing.subscribe(accounts.get(user.id), 'gold');
+  assert.equal(keyOf('/checkout/sessions'), undefined);
 
+  const sent = [];
+  const fetchJson = async (url, options) => { sent.push({ url, options }); return { data: { id: 'ord_1' } }; };
   await withServer(createDuffelAdapter({ token: 'duffel_test_x', fetchJson }), async ({ book }) => {
     await book('client-key-1');
     const { data } = JSON.parse(sent.at(-1).options.body);

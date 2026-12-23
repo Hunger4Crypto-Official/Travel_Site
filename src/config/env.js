@@ -113,13 +113,14 @@ export function loadConfig(env = process.env) {
     duffelToken: env.DUFFEL_TOKEN || null,
     duffelEnv: env.DUFFEL_ENV === 'production' ? 'production' : 'test',
 
-    // Membership billing (/v1/billing): Stripe is the merchant of record for
-    // the recurring subscription charge.
+    // Membership billing (/v1/billing): Stripe takes the recurring payment.
     billingEnabled: env.BILLING_ENABLED !== 'false',
     stripeSecretKey: env.STRIPE_SECRET_KEY || null,
     stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET || null,
     stripePriceSilver: env.STRIPE_PRICE_SILVER || null,
     stripePriceGold: env.STRIPE_PRICE_GOLD || null,
+    // Where members reach the web app. Stripe sends them back here after paying.
+    appUrl: (env.APP_URL || (nodeEnv === 'production' ? '' : `http://localhost:${values.PORT}`)).replace(/\/+$/, '') || null,
 
     // Loyalty program (/v1/loyalty): points earned on bookings.
     loyaltyEnabled: env.LOYALTY_ENABLED !== 'false',

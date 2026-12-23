@@ -310,7 +310,9 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
     try {
       if (pathname === '/v1/billing/webhook') {
         const raw = await readRawBody(req);
-        return ok(200, await billingService.handleWebhook(raw, req.headers['stripe-signature']));
+        const result = await billingService.handleWebhook(raw, req.headers['stripe-signature']);
+        if (result.applied) audit({ actor: result.userId, action: `billing.${result.action}`, target: result.tier });
+        return ok(200, result);
       }
       if (!identity) return fail(401, 'Sign in to manage your membership');
       const userPrincipal = `user:${identity.user.id}`;

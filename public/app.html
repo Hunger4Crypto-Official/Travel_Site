@@ -168,7 +168,12 @@ async function boot(){
   // No city is sent, so this only asks whether the concierge is on (400) or off (404).
   api('/v1/concierge').catch(e=>{ if(e.status===404) document.getElementById('tab-concierge').style.display='none'; });
   if('serviceWorker' in navigator){ navigator.serviceWorker.register('/sw.js').catch(()=>{}); }
+  // Back from the payment page.
+  const billing=new URLSearchParams(location.search).get('billing');
+  if(billing){ history.replaceState(null,'',location.pathname); state.view='account'; }
   go(state.view);
+  if(billing==='success'&&state.me) awaitPlan();
+  if(billing==='cancelled') toast('Nothing was charged. Your plan has not changed.');
 }
 function go(view){ state.view=view; render(); window.scrollTo(0,0); }
 function setTabs(){
@@ -479,10 +484,8 @@ function renderAccount(v){
   const ul=el('<ul class="clean"></ul>'); (m.benefits||[]).forEach(b=>ul.appendChild(el('<li>'+esc(b)+'</li>'))); memberCard.appendChild(ul);
   v.appendChild(memberCard);
 
-  const plan=el('<div class="card"></div>'); plan.appendChild(el('<div style="font-weight:700;margin-bottom:8px">Membership plan</div>'));
-  if(m.tier!=='gold'){ const g=el('<button class="btn" style="margin-bottom:8px">Upgrade to Globetrotter (gold)</button>'); g.onclick=()=>subscribe('gold'); plan.appendChild(g); }
-  if(m.tier==='free'){ const s=el('<button class="btn ghost">Get Voyager (silver)</button>'); s.onclick=()=>subscribe('silver'); plan.appendChild(s); }
-  if(m.tier!=='free'){ const c=el('<button class="btn danger" style="margin-top:8px">Cancel membership</button>'); c.onclick=cancelSub; plan.appendChild(c); }
+  const plan=el('<div class="card"></div>'); plan.innerHTML='<div style="font-weight:700;margin-bottom:8px">Membership plan</div><div class="empty" style="padding:10px">Loading...</div>';
+  api('/v1/billing').then(b=>renderPlans(plan,b)).catch(()=>{ plan.innerHTML='<div class="sub" style="margin:0">Paid memberships are not available here.</div>'; });
   v.appendChild(plan);
 
   const loy=el('<div class="card"></div>'); loy.innerHTML='<div style="font-weight:700;margin-bottom:6px">Loyalty</div><div class="empty" style="padding:10px">Loading...</div>'; v.appendChild(loy);
@@ -512,16 +515,80 @@ async function auth(path){
   catch(e){ toast(e.message); }
 }
 async function logout(){ try{ await api('/v1/auth/logout',{method:'POST'}); }catch(e){} state.me=null; go('search'); }
+
+/* ---------- Membership plans ---------- */
+const UNPAID=['past_due','unpaid','paused','incomplete'];
+function monthly(p){ return 'USD '+Number(p.priceMonthlyUsd).toFixed(2)+' per month'; }
+function renderPlans(box,b){
+  box.innerHTML='<div style="font-weight:700;margin-bottom:8px">Membership plan</div>';
+  const held=b.subscriptionTier, unpaid=held&&UNPAID.includes(b.subscriptionStatus);
+  if(unpaid) box.appendChild(el('<div class="sub" style="margin:0 0 10px">Your last payment did not go through, so your paid benefits are paused.</div>'));
+  else if(held&&b.periodEnd) box.appendChild(el('<div class="sub" style="margin:0 0 10px">Renews on '+esc(new Date(b.periodEnd).toLocaleDateString())+'.</div>'));
+  if(!b.plans.length) box.appendChild(el('<div class="sub" style="margin:0">Paid plans are not on sale yet.</div>'));
+  b.plans.forEach(p=>{
+    const row=el('<div style="padding:10px 0;border-top:1px solid var(--card-border)"><div class="kv"><span><b>'+esc(p.name)+'</b></span><span>'+esc(monthly(p))+'</span></div></div>');
+    if(p.id===held&&!unpaid){ row.appendChild(el('<div class="sub" style="margin:0">Your current plan</div>')); }
+    else if(p.id===held){ const pay=el('<button class="btn">Pay the open invoice</button>'); pay.onclick=()=>subscribe(p.id); row.appendChild(pay); }
+    else if(!unpaid){ const pick=el('<button class="btn ghost">'+(held?'Switch to ':'Choose ')+esc(p.name)+'</button>'); pick.onclick=()=>openPlan(p,b); row.appendChild(pick); }
+    box.appendChild(row);
+  });
+  if(held){ const c=el('<button class="btn danger" style="margin-top:8px">Cancel membership</button>'); c.onclick=()=>openCancelPlan(b); box.appendChild(c); }
+}
+function openSheet(title){
+  const bg=el('<div class="sheet-bg"></div>'); bg.onclick=(e)=>{ if(e.target===bg) bg.remove(); };
+  const sheet=el('<div class="sheet"></div>');
+  sheet.appendChild(el('<div class="grab"></div>'));
+  sheet.appendChild(el('<h2 class="view-title" style="margin-top:0">'+esc(title)+'</h2>'));
+  bg.appendChild(sheet); document.body.appendChild(bg);
+  return {bg,sheet};
+}
+// Price, renewal, and how to cancel are stated right above the button that agrees to them.
+function openPlan(p,b){
+  const {bg,sheet}=openSheet(p.name+', '+monthly(p));
+  const ul=el('<ul class="clean"></ul>'); p.benefits.forEach(x=>ul.appendChild(el('<li>'+esc(x)+'</li>'))); sheet.appendChild(ul);
+  if(b.mode!=='live') sheet.appendChild(el('<div class="card" style="text-align:center"><span class="badge demo">DEMO, no real payment</span><div class="sub" style="margin:10px 0 0">'+(b.mode==='test'?'This uses the test page of our payment provider. Only test cards work.':'The plan starts at once and nothing is charged.')+'</div></div>'));
+  const price='USD '+Number(p.priceMonthlyUsd).toFixed(2);
+  sheet.appendChild(el('<div class="sub" style="margin:12px 2px">'+(b.subscriptionTier
+    ?'Your current plan changes to '+esc(p.name)+'. The price difference for the rest of this billing month is charged, or credited to later payments, right away. After that you pay '+price
+    :'You pay '+price+' today and '+price)+' every month. It renews automatically until you cancel. You can cancel at any time under Account: the plan then ends right away, and the month already paid is not refunded.</div>'));
+  const label=b.subscriptionTier?'Agree and switch plan':(b.mode==='demo'?'Agree and start the demo plan':'Agree and continue to payment');
+  const ok=el('<button class="btn">'+label+'</button>');
+  ok.onclick=async()=>{ ok.disabled=true; if(await subscribe(p.id)) bg.remove(); else ok.disabled=false; };
+  const no=el('<button class="btn ghost" style="margin-top:8px">Not now</button>'); no.onclick=()=>bg.remove();
+  sheet.appendChild(ok); sheet.appendChild(no);
+}
+function openCancelPlan(b){
+  const {bg,sheet}=openSheet('Cancel your membership?');
+  sheet.appendChild(el('<div class="sub">Your paid plan ends right away and you are not charged again. The month already paid is not refunded. Your account, trips, and points stay.</div>'));
+  const ok=el('<button class="btn danger">Cancel membership now</button>'); ok.onclick=async()=>{ ok.disabled=true; if(await cancelSub()) bg.remove(); else ok.disabled=false; };
+  const no=el('<button class="btn ghost" style="margin-top:8px">Keep my plan</button>'); no.onclick=()=>bg.remove();
+  sheet.appendChild(ok); sheet.appendChild(no);
+}
 const subscribeKeys={};
+// Returns true once the request was accepted.
 async function subscribe(tier){
   // Keep the key while the outcome is open, so another tap asks about the same attempt.
   const key=subscribeKeys[tier]||(subscribeKeys[tier]=requestKey());
   try{
     const d=await api('/v1/billing/subscribe',{method:'POST',key:key,body:{tier:tier}});
-    delete subscribeKeys[tier]; state.me=d.member; toast('You are now a '+d.member.tierName+' member'); go('account');
-  }catch(e){ if(e.status && e.status<500 && e.status!==409) delete subscribeKeys[tier]; toast(e.message); }
+    delete subscribeKeys[tier];
+    if(d.checkoutUrl){ location.assign(d.checkoutUrl); return true; }
+    const before=state.me&&state.me.tier; state.me=d.member; go('account');
+    if(d.member.tier!==before) toast('You are now a '+d.member.tierName+' member'); else awaitPlan();
+    return true;
+  }catch(e){ if(e.status && e.status<500 && e.status!==409) delete subscribeKeys[tier]; toast(e.message); return false; }
 }
-async function cancelSub(){ try{ const d=await api('/v1/billing/cancel',{method:'POST'}); state.me=d.member; toast('Membership cancelled'); go('account'); }catch(e){ toast(e.message); } }
+// The plan changes when the payment provider confirms the payment, usually within seconds.
+async function awaitPlan(){
+  const before=state.me&&state.me.tier; toast('Waiting for the payment to be confirmed...');
+  for(let i=0;i<10;i++){
+    await new Promise(r=>setTimeout(r,3000));
+    let m; try{ m=await api('/v1/me'); }catch(e){ continue; }
+    if(m.tier!==before){ state.me=m; toast('You are now a '+m.tierName+' member'); if(state.view==='account') render(); else setTabs(); return; }
+  }
+  toast('The payment is not confirmed yet. Your plan updates here as soon as it is.');
+}
+async function cancelSub(){ try{ const d=await api('/v1/billing/cancel',{method:'POST'}); state.me=d.member; toast('Membership cancelled'); go('account'); return true; }catch(e){ toast(e.message); return false; } }
 
 /* ---------- Watches ---------- */
 async function createWatch(){

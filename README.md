@@ -114,20 +114,27 @@ or ticketing liability directly. Orders are owner-scoped: `GET /v1/orders` lists
 
 ## Membership billing
 
-Paid tiers are the recurring half of the hybrid model. `POST /v1/billing/subscribe` puts the
-signed-in member on a paid tier (Voyager or Globetrotter) through Stripe, which is the merchant of
-record for the subscription; `POST /v1/billing/cancel` downgrades them; `GET /v1/billing` reports
-status. A signed subscription upgrade takes effect immediately across the product: member rates
-unlock, loyalty multipliers rise, and the Globetrotter (gold) tier stops paying booking service
-fees.
+Paid tiers are the recurring half of the hybrid model. **They are not on sale yet:** the only paid
+benefits apply to bookings made here, which are not open, so real charges are refused even when live
+Stripe keys are set (`503`, and the app says so). `docs/going-live.md` lists what opening them takes.
 
-- **Gateway webhooks:** `POST /v1/billing/webhook` receives Stripe events. When `STRIPE_WEBHOOK_SECRET`
-  is set the signature is verified (HMAC-SHA256 over the raw body with a timestamp tolerance) before
-  anything is applied; a cancellation event downgrades the member to free.
-- **Sandbox by default:** with no `STRIPE_SECRET_KEY` the gateway runs a deterministic simulation, so
-  subscribe, cancel, and webhooks all work end to end without live keys. Set `STRIPE_SECRET_KEY`,
-  `STRIPE_WEBHOOK_SECRET`, and the per-tier price ids (`STRIPE_PRICE_SILVER`, `STRIPE_PRICE_GOLD`) to
-  go live. `BILLING_ENABLED=false` disables `/v1/billing` entirely.
+- **Paying happens on Stripe's page.** `POST /v1/billing/subscribe` returns a `checkoutUrl`; the app
+  shows the price, the monthly renewal, and the cancellation terms first, and sends the member there
+  only after they agree. Card details never reach this server.
+- **Only a verified webhook grants a tier.** `POST /v1/billing/webhook` checks the signature
+  (HMAC-SHA256 over the raw body with a timestamp tolerance, `503` without `STRIPE_WEBHOOK_SECRET`),
+  then reads the subscription's current state from Stripe, so late or repeated events do no harm.
+  `active` and `trialing` carry the tier; any other status takes it away until the member pays.
+- **One member, one subscription.** Choosing another plan changes the existing subscription: the
+  difference for the rest of the month is settled at once, and the plan changes when it is paid.
+  `POST /v1/billing/cancel` ends every running subscription of the member and downgrades right away.
+- **`GET /v1/billing`** reports the member's subscription, the plans on sale with their prices, and the
+  `mode`: `demo`, `test`, `live`, or `null` (nothing can be bought here).
+- **Outside production:** without a key, subscribing is a simulation that charges nothing (`demo`).
+  With a Stripe test key, the webhook secret, and both price ids it uses Stripe's test page (`test`).
+  Production refuses both, so nobody gets a membership for a test card.
+- Stripe's API version is pinned in `src/billing/paymentGateway.js`. `BILLING_ENABLED=false` disables
+  `/v1/billing` entirely.
 
 ## Loyalty program
 
@@ -264,7 +271,7 @@ The engine ships its own zero-dependency UI, served straight from `public/` with
   bar). It carries the full member journey: search flights/hotels/cars with all-in prices, a
   touch-first booking sheet that shows the trip total and the tier-aware service fee before you
   confirm, a booking confirmation with points earned, a Trips tab (view and cancel orders), and an
-  Account tab (membership tier and upgrade/cancel, loyalty balance, price watches).
+  Account tab (membership plans with price and terms, loyalty balance, price watches).
   It renders the trust machinery visibly: all-in totals, estimate warnings, freshness chips
   (live/cached/demo), "no paid placement", and a link to the trust manifest. Served with the app
   manifest, service worker, and icon at `/manifest.webmanifest`, `/sw.js`, and `/icon.svg`.
@@ -301,8 +308,8 @@ GET    /v1/orders                                # list your booking orders
 POST   /v1/orders   {"type":"flights","offer":{...},"passengers":[{"givenName":"Ada","familyName":"Lovelace"}],"contact":{"email":"you@example.com"}}
 GET    /v1/orders/<id>                           # fetch one order
 DELETE /v1/orders/<id>                           # cancel one order
-GET    /v1/billing                               # your subscription status
-POST   /v1/billing/subscribe   {"tier":"gold"}   # upgrade to a paid tier
+GET    /v1/billing                               # your subscription and the plans on sale
+POST   /v1/billing/subscribe   {"tier":"gold"}   # start or change a plan (answers with checkoutUrl)
 POST   /v1/billing/cancel                        # cancel and downgrade to free
 POST   /v1/billing/webhook                       # gateway events (signature-verified)
 GET    /v1/loyalty                               # your points balance and history

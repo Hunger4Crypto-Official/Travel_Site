@@ -190,3 +190,71 @@ test('the loyalty card offers no redemption and explains a balance below zero', 
   assert.match(view.text, /-50 points.*You earn 2 per USD.*cannot be spent yet.*below zero/);
   assert.doesNotMatch(view.text, /redeem|1 USD/i);
 });
+
+const plans = [
+  { id: 'silver', name: 'Voyager', priceMonthlyUsd: 9.99, benefits: ['2x loyalty points on bookings made here'] },
+  { id: 'gold', name: 'Globetrotter', priceMonthlyUsd: 24.99, benefits: ['No service fee on bookings made here'] }
+];
+const billing = (over = {}) => ({ mode: 'live', plans, tier: 'free', subscriptionStatus: null, subscriptionTier: null, periodEnd: null, ...over });
+
+test('a plan shows its price, renewal, and cancellation terms before the button that agrees to them', async () => {
+  const sent = [];
+  const { app, node, body, visited } = loadApp({ fetch: async (path, init) => { sent.push([path, init.body]); return jsonResponse(200, { data: { checkoutUrl: 'https://checkout.stripe.com/c/1', member: { tier: 'free' } } }); } });
+  const box = node();
+  app.renderPlans(box, billing());
+  assert.match(box.text, /Voyager USD 9\.99 per month.*Globetrotter USD 24\.99 per month/);
+  box.find(/Choose Globetrotter/).onclick();
+  assert.deepEqual(sent, [], 'choosing a plan only opens the terms');
+  assert.match(body.text, /You pay USD 24\.99 today and USD 24\.99 every month\. It renews automatically until you cancel\..*not refunded/);
+  await body.find(/Agree and continue to payment/).onclick();
+  assert.deepEqual(sent, [['/v1/billing/subscribe', '{"tier":"gold"}']]);
+  assert.deepEqual(visited, ['https://checkout.stripe.com/c/1']);
+});
+
+test('the plan card reflects what can be bought and what is owed', () => {
+  const { app, node, body } = loadApp({ fetch: quiet });
+  const card = (over) => { const box = node(); app.renderPlans(box, billing(over)); return box; };
+  const closed = card({ mode: null, plans: [] });
+  assert.match(closed.text, /not on sale yet/);
+  assert.equal(closed.find(/<button/), null);
+
+  const held = card({ subscriptionTier: 'silver', subscriptionStatus: 'active', periodEnd: 1_900_000_000_000 });
+  assert.match(held.text, /Renews on .*Your current plan.*Switch to Globetrotter.*Cancel membership/);
+  held.find(/Switch to Globetrotter/).onclick();
+  assert.match(body.text, /price difference for the rest of this billing month/);
+
+  const unpaid = card({ subscriptionTier: 'gold', subscriptionStatus: 'past_due' });
+  assert.match(unpaid.text, /did not go through.*Pay the open invoice.*Cancel membership/);
+  assert.doesNotMatch(unpaid.text, /Switch to|current plan/);
+
+  const demo = loadApp({ fetch: quiet });
+  demo.app.openPlan(plans[1], billing({ mode: 'demo' }));
+  assert.match(demo.body.text, /DEMO, no real payment.*nothing is charged/);
+});
+
+test('cancelling a membership asks first and says what is lost', async () => {
+  const sent = [];
+  const { app, body } = loadApp({ fetch: async (path) => { sent.push(path); return jsonResponse(500, {}); } });
+  app.openCancelPlan(billing());
+  assert.deepEqual(sent, []);
+  assert.match(body.text, /ends right away.*not refunded/);
+  const button = body.find(/Cancel membership now/);
+  await button.onclick();
+  assert.deepEqual(sent, ['/v1/billing/cancel']);
+  assert.equal(button.disabled, false, 'a failed attempt can be repeated');
+});
+
+test('after paying, the app waits for the confirmed plan instead of assuming it', async () => {
+  let asked = 0;
+  const me = () => ({ email: 'ada@example.com', tier: asked > 2 ? 'gold' : 'free', tierName: asked > 2 ? 'Globetrotter' : 'Explorer', benefits: [] });
+  const { app, body, run } = loadApp({ search: '?billing=success', runTimers: true, fetch: async (path) => { if (path === '/v1/me') { asked += 1; return jsonResponse(200, { data: me() }); } return jsonResponse(404, {}); } });
+  await app.boot();
+  assert.equal(run('state.view'), 'account');
+  assert.equal(run('location.search'), '', 'a reload does not wait again');
+  for (let i = 0; i < 50 && !/now a Globetrotter/.test(body.text); i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.match(body.text, /You are now a Globetrotter member/);
+
+  const back = loadApp({ search: '?billing=cancelled', fetch: async () => jsonResponse(404, {}) });
+  await back.app.boot();
+  assert.match(back.body.text, /Nothing was charged/);
+});

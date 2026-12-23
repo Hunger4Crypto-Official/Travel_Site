@@ -11,6 +11,7 @@ import { LoyaltyService } from '../../src/loyalty/loyaltyService.js';
 import { createSessionManager } from '../../src/accounts/sessions.js';
 import { createStripeGateway } from '../../src/billing/paymentGateway.js';
 import { createDuffelAdapter } from '../../src/booking/duffelAdapter.js';
+import { fakeStripe } from '../helpers/fakeStripe.js';
 import { createScratchDatabase, skipWithoutDatabase } from '../helpers/testDatabase.js';
 
 const memoryConfig = { databaseUrl: null };
@@ -159,6 +160,36 @@ function contract(name, open, options = {}) {
       assert.equal((await accounts.get(user.id)).loyaltyPoints, 200, 'overlapping cancels claw the points back once');
 
       assert.equal((await loyalty.summary(user)).transactions.length, 3);
+    });
+
+    test('a paid membership: payment page, webhook, plan change, failed payment, cancel', async () => {
+      const { accounts } = storage;
+      const stripe = fakeStripe();
+      const billing = new BillingService({
+        store: accounts, gateway: createStripeGateway({ secretKey: 'sk_test_x', fetchJson: stripe.fetchJson }),
+        priceIds: { silver: 'price_s', gold: 'price_g' }, webhookSecret: 'whsec_x', appUrl: 'http://localhost:3000'
+      });
+      const { id } = await accounts.create({ email: email(), passwordHash: 'h' });
+      const me = () => accounts.get(id);
+      // This storage is shared between tests, so the ids must not repeat.
+      await accounts.update(id, { stripeCustomerId: `cus_${id}` });
+      await billing.subscribe(await me(), 'silver');
+      stripe.pay();
+      stripe.subscriptions[0].id = `sub_${id}`;
+      const notify = () => billing.applyEvent({ type: 'customer.subscription.updated', data: { object: { id: `sub_${id}` } } });
+      assert.equal((await me()).tier, 'free');
+      await notify();
+      assert.equal((await me()).tier, 'silver');
+      assert.equal((await me()).subscriptionPeriodEnd, 1_900_000_000_000);
+      await billing.subscribe(await me(), 'gold');
+      await notify();
+      assert.equal((await me()).tier, 'gold');
+      stripe.subscriptions[0].status = 'past_due';
+      await notify();
+      assert.equal((await me()).tier, 'free');
+      await billing.cancel(await me());
+      assert.equal(stripe.subscriptions[0].status, 'canceled');
+      assert.equal((await me()).subscriptionId, null);
     });
 
     test('check reports healthy storage', async () => {

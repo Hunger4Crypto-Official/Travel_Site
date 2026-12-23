@@ -131,3 +131,25 @@ test('production starts without the concierge, and says why, until Open-Meteo is
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('production refuses to sell a membership even with live Stripe keys, and says so in the log', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'server-'));
+  const file = (name) => join(dir, name);
+  const server = await startServer({
+    ...productionEnv, ACCOUNTS_FILE: file('a.jsonl'), ORDERS_FILE: file('o.jsonl'), LOYALTY_FILE: file('l.jsonl'), IDEMPOTENCY_FILE: file('i.jsonl'),
+    STRIPE_SECRET_KEY: 'sk_live_example', STRIPE_WEBHOOK_SECRET: 'whsec_example', STRIPE_PRICE_SILVER: 'price_s', STRIPE_PRICE_GOLD: 'price_g', APP_URL: 'https://club.example'
+  });
+  try {
+    assert.match(server.output(), /paid memberships stay off/);
+    const signup = await post(`${server.base}/v1/auth/signup`, credentials);
+    const cookie = signup.headers.get('set-cookie').split(';')[0];
+    const { data } = await (await fetch(`${server.base}/v1/billing`, { headers: { cookie } })).json();
+    assert.deepEqual([data.mode, data.plans], [null, []]);
+    const res = await post(`${server.base}/v1/billing/subscribe`, { tier: 'gold' }, { cookie });
+    assert.equal(res.status, 503);
+    assert.match((await res.json()).error.message, /Nothing was charged/);
+  } finally {
+    await server.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

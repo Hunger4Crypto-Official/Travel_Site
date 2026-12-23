@@ -530,15 +530,15 @@ paths:
   /v1/billing:
     get:
       security: []
-      summary: The signed-in member's subscription status and gateway mode. Requires a session.
+      summary: The signed-in member's subscription and the plans on sale. Requires a session.
       responses:
-        '200': { description: Current tier, subscription status, tier, period end, and whether the gateway is live. }
+        '200': { description: 'Current tier, subscription status, tier, and period end; `mode` (demo, test, live, or null when nothing can be bought); and `plans` with name, monthly USD price, and benefits.' }
         '401': { description: Not signed in. }
         '404': { description: Billing is not enabled on this deployment. }
   /v1/billing/subscribe:
     post:
       security: []
-      summary: Subscribe the signed-in member to a paid tier (upgrades their membership).
+      summary: Start a paid membership, or change its plan. The tier changes only when the payment is confirmed by webhook.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -551,30 +551,35 @@ paths:
               properties:
                 tier: { type: string, enum: [silver, gold] }
       responses:
-        '200': { description: The upgraded member and the subscription summary. }
+        '200': { description: 'The member as they are now, the subscription summary (null for a new one), and `checkoutUrl`: the payment page to send the member to, or null when nothing has to be paid by hand. In demo mode the tier applies at once.' }
         '400': { description: Not a paid tier. }
         '401': { description: Not signed in. }
         '404': { description: Billing is not enabled. }
-        '409': { description: 'A request with this Idempotency-Key is still running, or its outcome is unknown.' }
+        '409': { description: 'Already on that plan, an unpaid invoice blocks the change, a request with this Idempotency-Key is still running, or its outcome is unknown.' }
         '422': { description: This Idempotency-Key was already used with a different body. }
+        '502': { description: The payment provider did not answer. }
+        '503': { description: Paid memberships are not on sale on this deployment. Nothing was charged. }
   /v1/billing/cancel:
     post:
       security: []
-      summary: Cancel the signed-in member's subscription (downgrades to free).
+      summary: End the membership now (every running subscription of the member) and downgrade to free.
       responses:
         '200': { description: The downgraded member and the cancelled subscription. }
         '400': { description: No active subscription. }
         '401': { description: Not signed in. }
         '404': { description: Billing is not enabled. }
+        '502': { description: The payment provider did not answer. Nothing was changed here. }
+        '503': { description: The payment provider is not connected. The membership is still active. }
   /v1/billing/webhook:
     post:
       security: []
-      summary: Gateway webhook endpoint. Signature-verified when a webhook secret is configured.
+      summary: Gateway webhook endpoint. Always signature-verified; the subscription's current state is read from Stripe.
       responses:
         '200': { description: The event was processed (applied or ignored). }
         '400': { description: Malformed webhook payload. }
         '401': { description: Invalid webhook signature. }
         '404': { description: Billing is not enabled. }
+        '503': { description: No webhook secret is configured. }
   /v1/loyalty:
     get:
       security: []

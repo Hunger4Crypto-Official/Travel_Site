@@ -32,7 +32,7 @@ test('an offer leads to a demo, a live booking, the provider site, or a plain st
   const { app, node } = loadApp({ fetch: quiet });
   const action = (over) => { const card = node(); app.offerAction(card, offer(over)); return card; };
   assert.match(action({}).text, /Try a demo booking/);
-  assert.match(action({ booking: 'live' }).text, /Book this/);
+  assert.match(action({ booking: 'live' }).text, /Book here/);
 
   const partner = action({ booking: null, deepLink: 'https://partner.example/x?marker=1', affiliate: { id: '1' } });
   assert.match(partner.find(/<a /).html, /href="https:\/\/partner\.example\/x\?marker=1"/);
@@ -56,11 +56,10 @@ test('every tap on one booking sheet sends the same key, and a new sheet sends a
   const { app, body, run } = loadApp({ fetch: async (path, init) => { keys.push(init.headers['idempotency-key']); throw new Error('connection lost'); } });
   run("state.me = { email: 'ada@example.com', tier: 'free' }");
   app.openBooking(offer());
-  const confirm = body.children[0].children[0].children.at(-1);
-  await confirm.onclick();
-  await confirm.onclick();
+  await body.children[0].submit();
+  await body.children[0].submit();
   app.openBooking(offer());
-  await body.children.at(-1).children[0].children.at(-1).onclick();
+  await body.children.at(-1).submit();
   assert.match(keys[0], /^[0-9a-f]{32}$/);
   assert.equal(keys[1], keys[0]);
   assert.notEqual(keys[2], keys[0]);
@@ -85,14 +84,15 @@ test('a briefing lists the holidays still ahead, also when it was saved weeks ag
   });
 
   const box = node();
-  app.renderBriefing(box, briefing(['2026-12-01', '2026-12-08', '2026-12-25', '2027-01-01', '2027-04-03', '2027-04-05', '2027-04-25', '2027-05-01', '2027-06-04']), true);
+  app.renderBriefing(box, briefing(['2026-12-01', '2026-12-08', '2026-12-25', '2027-01-01', '2027-04-03', '2027-04-05', '2027-04-25', '2027-05-01', '2027-06-04']), Date.parse('2026-12-02T10:00:00Z'));
+  assert.match(box.text, /saved/);
   assert.match(box.text, /Upcoming public holidays/);
-  assert.match(box.text, /2026-12-25.*2027-01-01.*2027-05-01/);
-  assert.doesNotMatch(box.text, /2026-12-0|2027-06-04/);
+  assert.match(box.text, /Day 2026-12-25.*Day 2027-01-01.*Day 2027-05-01/);
+  assert.doesNotMatch(box.text, /Day 2026-12-0|Day 2027-06-04/);
 
   const stale = node();
-  app.renderBriefing(stale, briefing(['2026-12-01']), true);
-  assert.doesNotMatch(stale.text, /public holidays/);
+  app.renderBriefing(stale, briefing(['2026-12-01']), 1);
+  assert.doesNotMatch(stale.text, /public holidays/i);
 });
 
 test('the concierge tab is hidden only when the server says the concierge is off', async () => {
@@ -120,7 +120,7 @@ function watchApp({ alertsList = {}, created = { triggered: false }, fields = {}
     }
   });
   loaded.run(`state.lastQuery={type:'flights',query:{from:'LAX',to:'JFK',date:'2027-05-01'}}; state.offers=${JSON.stringify([watchOffer])}; ${setup}`);
-  return { ...loaded, sent, save: () => loaded.body.find(/Start watching/).onclick() };
+  return { ...loaded, sent, save: () => loaded.body.children.at(-1).submit() };
 }
 
 test('watching a price asks for a target and sends it with the currency shown', async () => {
@@ -168,7 +168,7 @@ test('the watch list shows target, last price, and state', async () => {
   const { app, run } = watchApp({ alertsList: { alerts: [watch(), watch({ lastPrice: 240, triggered: true }), watch({ active: false, threshold: null })] } });
   await app.loadWatches();
   const [waiting, reached, ended] = run("document.getElementById('watchList')").children.map((line) => line.text);
-  assert.match(waiting, /LAX to JFK watching.*2027-05-01.*Target USD 250.*no live price seen yet/);
+  assert.match(waiting, /LAX to JFK watching.*2027.*Target USD 250.*no live price seen yet/);
   assert.match(reached, /target reached.*last price USD 240/);
   assert.match(ended, /ended.*No target set/);
 });
@@ -176,7 +176,8 @@ test('the watch list shows target, last price, and state', async () => {
 test('the sign-up screen promises only what a free account gets', () => {
   const { app, node } = loadApp({ fetch: quiet });
   const view = node();
-  app.renderAuth(view);
+  app.renderAuth(view, 'join');
+  assert.match(view.text, /Create my account/);
   assert.doesNotMatch(view.text, /member rate|loyalty/i);
 });
 
@@ -247,16 +248,16 @@ test('cancelling a membership asks first and says what is lost', async () => {
 test('after paying, the app waits for the confirmed plan instead of assuming it', async () => {
   let asked = 0;
   const me = () => ({ email: 'ada@example.com', tier: asked > 2 ? 'gold' : 'free', tierName: asked > 2 ? 'Globetrotter' : 'Explorer', benefits: [] });
-  const { app, body, run } = loadApp({ search: '?billing=success', runTimers: true, fetch: async (path) => { if (path === '/v1/me') { asked += 1; return jsonResponse(200, { data: me() }); } return jsonResponse(404, {}); } });
+  const { app, toast, run } = loadApp({ search: '?billing=success', runTimers: true, fetch: async (path) => { if (path === '/v1/me') { asked += 1; return jsonResponse(200, { data: me() }); } return jsonResponse(404, {}); } });
   await app.boot();
   assert.equal(run('state.view'), 'account');
   assert.equal(run('location.search'), '', 'a reload does not wait again');
-  for (let i = 0; i < 50 && !/now a Globetrotter/.test(body.text); i += 1) await new Promise((resolve) => setImmediate(resolve));
-  assert.match(body.text, /You are now a Globetrotter member/);
+  for (let i = 0; i < 50 && !/now a Globetrotter/.test(toast()); i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.match(toast(), /You are now a Globetrotter member/);
 
   const back = loadApp({ search: '?billing=cancelled', fetch: async () => jsonResponse(404, {}) });
   await back.app.boot();
-  assert.match(back.body.text, /Nothing was charged/);
+  assert.match(back.toast(), /Nothing was charged/);
 });
 
 test('cancelling a trip shows the refund and its deadline, and cancels only when confirmed', async () => {
@@ -290,4 +291,130 @@ test('a trip card says what was refunded, and when a cancellation is not confirm
   const pending = await card({ status: 'cancel_pending', live: true });
   assert.match(pending, /cancellation pending.*still booked.*Check the cancellation again/);
   assert.doesNotMatch(pending, /Cancel booking/);
+});
+
+const search = (over = {}) => ({ type: 'flights', query: { from: 'lax', to: 'jfk', date: '2027-05-01', adults: '1' }, ...over });
+// Shows a search result and returns the page parts a member reads.
+function results(found, { lastQuery = search(), me = null } = {}) {
+  const { run, app } = loadApp({ fetch: quiet });
+  run(`state.lastQuery=${JSON.stringify(lastQuery)}; state.found=${JSON.stringify(found)}; state.offers=state.found.offers; state.me=${JSON.stringify(me)}`);
+  app.renderResults();
+  return { status: run("document.getElementById('searchStatus')").text, box: run("document.getElementById('results')") };
+}
+
+test('results carry the warnings of the engine and name the sources that failed', () => {
+  const { box, status } = results({
+    message: 'Some sources were unavailable, so more options may exist.',
+    priceComparable: true,
+    priceContext: { current: 289, average: 328, currency: 'USD', deltaPercent: -12, position: 'below average', windowDays: 30, samples: 5 },
+    providers: [{ provider: 'sky-scrapper', status: 'error', error: 'timeout' }, { provider: 'x<y', status: 'error', error: 'auth' }, { provider: 'booking-com', status: 'success' }],
+    offers: [offer(), offer({ id: 'off_2' })]
+  });
+  assert.equal(status, `2 offers for LAX to JFK, ${loadApp({ fetch: quiet }).app.day('2027-05-01')} one way, 1 traveler`);
+  assert.match(box.text, /more options may exist/);
+  assert.match(box.text, /No answer from: Skyscanner \(took too long\), x&lt;y \(not available\)\./);
+  assert.match(box.text, /USD 289, is 12% below the 30-day average of USD 328 .*\(5 searches\)/);
+  assert.deepEqual(box.children.filter((card) => card.find(/badge best/)).length, 1);
+  assert.match(box.text, /all-in total/);
+});
+
+test('an estimate or a sample is never called an all-in total or the lowest', () => {
+  const shown = (over) => results({ priceComparable: false, offers: [offer(over)] }).box.text;
+  const estimate = shown({ price: { total: 300, currency: 'USD', estimated: true } });
+  assert.match(estimate, /estimate, taxes and fees may be added/);
+  const sample = shown({ freshness: 'demo', price: { total: 300, currency: 'USD', estimated: true } });
+  assert.match(sample, /sample price, not a quote/);
+  for (const text of [estimate, sample]) assert.doesNotMatch(text, /all-in total|\blowest\b/);
+});
+
+test('no result says why, instead of blaming the dates', () => {
+  const { box, status } = results({ message: 'Travel data sources are temporarily unavailable. Please try again shortly.', providers: [{ provider: 'hotelbeds', status: 'error', error: 'daily_limit' }], offers: [] });
+  assert.match(status, /temporarily unavailable/);
+  assert.match(box.text, /Hotelbeds \(is at its limit for today\)/);
+  assert.doesNotMatch(status + box.text, /different dates/);
+});
+
+test('the provider link comes first, falls back to another source, and is reported', async () => {
+  const sent = [];
+  const { app, node } = loadApp({ fetch: async (path, init) => { sent.push([path, init.body]); return jsonResponse(200, { data: {} }); } });
+  const box = node();
+  app.offerAction(box, offer({ provider: 'hotelbeds', alternatives: [{ provider: 'booking-com', price: { total: 320, currency: 'USD' }, deepLink: 'https://www.booking.com/x', affiliate: { id: '1' } }] }));
+  assert.match(box.children[0].text, /^Book on booking\.com for USD 320/);
+  assert.match(box.children.at(-1).text, /Try a demo booking/);
+  assert.match(box.children.at(-1).html, /ghost/);
+  box.children[0].onclick();
+  assert.deepEqual(sent, [['/v1/clicks', '{"type":"flights","provider":"booking-com"}']]);
+  assert.match(box.text, /We may earn a commission/);
+
+  const insecure = node();
+  app.offerAction(insecure, offer({ booking: null, deepLink: 'http://partner.example/x' }));
+  assert.equal(insecure.find(/<a /), null);
+});
+
+test('a booking asks for every traveler, guesses no name, and sends the trip', async () => {
+  let sent;
+  const { app, body, run, setField } = loadApp({ fetch: async (path, init) => { if (init.method === 'POST') sent = JSON.parse(init.body); return jsonResponse(200, { data: order() }); } });
+  run(`state.me={ email: 'ada.l99@example.com', tier: 'free' }; state.lastQuery=${JSON.stringify(search({ query: { from: 'LAX', to: 'JFK', date: '2027-05-01', returnDate: '2027-05-08', adults: '1', children: '1' } }))}`);
+  app.openBooking(offer());
+  assert.match(body.text, /exactly as on the passport.*Traveler 1 .*Traveler 2 \(child\)/);
+  assert.equal(body.find(/id="b_given0"/).html.includes('value='), false);
+  for (const [id, value] of [['b_given0', 'Ada'], ['b_family0', 'Lovelace'], ['b_given1', 'Byron'], ['b_family1', 'King'], ['b_email', 'ada@example.com']]) setField(id, value);
+  await body.children[0].submit();
+  assert.deepEqual(sent.passengers, [{ givenName: 'Ada', familyName: 'Lovelace' }, { givenName: 'Byron', familyName: 'King' }]);
+  assert.deepEqual(sent.trip, { destination: 'JFK', start: '2027-05-01', end: '2027-05-08' });
+});
+
+test('a search sends the return date and the travelers, and leaves out what is empty', async () => {
+  const paths = [];
+  const { app, run, setField } = loadApp({ fetch: async (path) => { paths.push(path); return jsonResponse(200, { data: { offers: [], message: 'x' } }); }, fields: { q_from: 'LAX', q_to: 'JFK', q_date: '2027-05-01', q_adults: '2', q_children: '1' } });
+  await app.doSearch();
+  setField('q_return', '2027-05-08');
+  await app.doSearch();
+  run("state.type='cars'");
+  for (const [id, value] of [['q_city', 'Miami'], ['q_dropoff', '2027-05-04']]) setField(id, value);
+  await app.doSearch();
+  assert.deepEqual(paths, [
+    '/v1/flights/search?from=LAX&to=JFK&date=2027-05-01&adults=2&children=1',
+    '/v1/flights/search?from=LAX&to=JFK&date=2027-05-01&returnDate=2027-05-08&adults=2&children=1',
+    '/v1/cars/search?city=Miami&date=2027-05-01&dropoff=2027-05-04'
+  ]);
+});
+
+const lisbon = { destination: { name: 'Lisbon', timezone: 'Europe/Lisbon' }, sections: {} };
+
+test('a briefing that cannot be loaded falls back to the closest saved one and says so', async () => {
+  const saved = (ask, savedAt, name) => ({ ask, savedAt, data: { ...lisbon, destination: { name } } });
+  const stored = { 'tc.briefings': JSON.stringify([saved({ city: 'Lisbon', category: 'eat' }, 2e12, 'Any'), saved({ city: 'lisbon', from: '2027-05-01' }, 1e12, 'Trip'), saved({ city: 'Porto' }, 3e12, 'Porto')]) };
+  const show = async (ask, fetch) => { const { app, node, run } = loadApp({ stored, fetch }); const out = node(); await app.loadBriefing(out, ask); return `${run("document.getElementById('concStatus')").text} ${out.text}`.trim(); };
+  const offline = async () => { throw new TypeError('Failed to fetch'); };
+  assert.match(await show({ city: 'Lisbon', from: '2027-05-01' }, offline), /You are offline\. This is the copy saved on .* Trip/);
+  assert.match(await show({ city: 'Lisbon' }, offline), / Any/);
+  assert.match(await show({ city: 'Lisbon' }, async () => jsonResponse(502, { error: { message: 'Destination lookup is unavailable.' } })), /^Destination lookup is unavailable\. This is the copy/);
+  assert.match(await show({ city: 'Faro' }, offline), /^No connection\. Check your network and try again\.$/);
+  assert.match(await show({ city: 'Lisbon' }, async () => jsonResponse(404, { error: { message: 'No destination matched' } })), /^No destination matched$/);
+});
+
+test('trips that start soon are saved for offline use, once a day and with the town picked before', async () => {
+  const asked = [];
+  const trip = (id, start, over = {}) => ({ id, status: 'confirmed', trip: { destination: 'Lisbon', start, end: null }, ...over });
+  const stored = { 'tc.briefings': JSON.stringify([{ ask: { city: 'Lisbon', from: '2027-01-02', place: '7' }, savedAt: 0, data: lisbon }]) };
+  const { app, run } = loadApp({ stored, fetch: async (path) => { asked.push(path); return jsonResponse(200, { data: lisbon }); } });
+  freezeClock(run, '2026-12-23T10:00:00Z');
+  const orders = [trip('late', '2027-03-01'), trip('soon', '2027-01-02'), trip('gone', '2026-12-01'), trip('off', '2026-12-24', { status: 'cancelled' }), { id: 'old', status: 'confirmed', trip: null }];
+  await app.saveSoonBriefings(orders);
+  await app.saveSoonBriefings(orders);
+  assert.deepEqual(asked, ['/v1/concierge?city=Lisbon&from=2027-01-02&place=7']);
+});
+
+test('the stay is flagged in the briefing, and an unknown is not shown as "none"', () => {
+  const { app, node, run } = loadApp({ fetch: quiet });
+  freezeClock(run, '2026-12-23T10:00:00Z');
+  const text = (duringStay) => {
+    const box = node();
+    app.renderBriefing(box, { ...lisbon, stay: { from: '2027-01-01', to: '2027-01-05' }, sections: { holidays: { status: 'ok', data: { duringStay, holidays: [{ date: '2027-01-01', name: 'New Year' }, { date: '2027-02-01', name: 'Later' }] } } } }, null);
+    return box.text;
+  };
+  assert.match(text([{ date: '2027-01-01', name: 'New Year' }]), /during your stay .*New Year.*Other public holidays Later/);
+  assert.match(text([]), /during your stay None\./);
+  assert.match(text(null), /could not check the dates of your stay/);
 });

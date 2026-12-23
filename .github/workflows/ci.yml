@@ -51,6 +51,27 @@ jobs:
       - name: Dependency audit (best effort)
         run: npm audit --omit=dev || true
 
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Test the member app in a browser
+        run: npm run test:browser
+
   image:
     runs-on: ubuntu-latest
     env:

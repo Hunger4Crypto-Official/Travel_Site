@@ -70,7 +70,8 @@ paths:
       description: >-
         Parameters not listed here are ignored. `providers[].error` is a coarse
         category (timeout, auth, rate_limited, daily_limit, unavailable) for a
-        source that did not answer.
+        source that did not answer. `destinationCity` is the city of the `to`
+        airport, or null when it is not in the bundled list.
       parameters:
         - in: query
           name: from

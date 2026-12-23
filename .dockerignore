@@ -29,5 +29,6 @@ docker-compose.yml
 # Tests and docs are not required at runtime, except the API specification the
 # server publishes at /openapi.yaml
 test
+browser
 docs
 !docs/openapi.yaml

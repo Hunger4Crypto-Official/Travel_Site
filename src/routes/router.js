@@ -6,6 +6,7 @@ import { bodyFingerprint, idempotencyKey } from '../utils/idempotencyStore.js';
 import { toPrometheus } from '../observability/prometheus.js';
 import { CATEGORIES as PLACE_CATEGORIES } from '../enrichment/places.js';
 import { isIsoDate } from '../engine/queryValidation.js';
+import { cityOfAirport } from '../utils/geo.js';
 
 const SOURCE = 'the-travel-club';
 const SESSION_COOKIE = 'tc_session';
@@ -567,6 +568,8 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
     }
 
     const data = await engine.search(type, query, { clientKey });
+    // Airports are searched by code; the destination briefing needs the city.
+    if (type === 'flights') data.destinationCity = cityOfAirport(query.to);
     // Sign each offer so it can be booked without the client tampering with its
     // price or fabricating an offer (verified in bookingService.createOrder).
     // `booking` tells the client what booking it here would mean: 'live', 'demo'

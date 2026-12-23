@@ -113,6 +113,16 @@ test('a booking still succeeds when its answer cannot be stored, and stays block
   }, idempotencyStore);
 });
 
+test('a key that cannot be released does not hide why the request was refused', async () => {
+  const idempotencyStore = new IdempotencyStore();
+  idempotencyStore.release = async () => { throw new Error('database down'); };
+  await withServer(fakeSupplier(), async ({ book }) => {
+    const res = await book('k', { passengers: [] });
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error.message, /passenger/);
+  }, idempotencyStore);
+});
+
 test('a body that is not a JSON object is a 400', async () => {
   await withServer(fakeSupplier(), async ({ book }) => {
     assert.equal((await book(null)).status, 201);

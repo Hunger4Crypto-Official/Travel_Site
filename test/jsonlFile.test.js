@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { writeJsonlAtomic } from '../src/utils/jsonlFile.js';
 import { AccountStore } from '../src/accounts/accountStore.js';
 import { AlertStore } from '../src/utils/alertStore.js';
+import { OrderStore } from '../src/booking/orderStore.js';
+import { LoyaltyLedger } from '../src/loyalty/loyaltyLedger.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'jsonl-'));
 test.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -52,4 +54,18 @@ test('a store that could not read its file at startup never replaces it', () => 
   alerts.create({ type: 'flights', owner: 'user:1' });
   assert.equal(readFileSync(path, 'utf8'), '{"id":"real","email":"real@example.com"}\n');
   assert.match(accounts.lastPersistError, /EISDIR/, 'the failure stays visible');
+});
+
+test('a failed write is recorded and the change still applies in memory', () => {
+  const filePath = join(dir, 'missing', 'f.jsonl');
+  const accounts = new AccountStore({ filePath });
+  accounts.create({ email: 'a@example.com', passwordHash: 'h' });
+  const orders = new OrderStore({ filePath });
+  orders.create({ owner: 'user:1' });
+  const ledger = new LoyaltyLedger({ filePath });
+  ledger.record({ owner: '1', type: 'earn', points: 1, balanceAfter: 1 });
+  for (const store of [accounts, orders, ledger]) {
+    assert.match(store.lastPersistError, /ENOENT/);
+    assert.equal(store.count(), 1);
+  }
 });

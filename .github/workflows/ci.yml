@@ -50,3 +50,26 @@ jobs:
 
       - name: Dependency audit (best effort)
         run: npm audit --omit=dev || true
+
+  image:
+    runs-on: ubuntu-latest
+    env:
+      # Throwaway values for this run only.
+      SESSION_SECRET: ci-only-session-secret
+      OFFER_SIGNING_SECRET: ci-only-offer-secret
+      POSTGRES_PASSWORD: cionly
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build the image and start it with Postgres until healthy
+        run: docker compose up --build --detach --wait --wait-timeout 180
+
+      - name: The container serves its API specification
+        run: |
+          curl --fail --silent --show-error --output openapi.txt http://127.0.0.1:3000/openapi.yaml
+          grep --quiet '^openapi:' openapi.txt
+
+      - name: Container logs
+        if: failure()
+        run: docker compose logs

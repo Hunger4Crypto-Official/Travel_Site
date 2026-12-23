@@ -26,6 +26,8 @@ Dockerfile
 .dockerignore
 docker-compose.yml
 
-# Tests and docs are not required at runtime
+# Tests and docs are not required at runtime, except the API specification the
+# server publishes at /openapi.yaml
 test
 docs
+!docs/openapi.yaml

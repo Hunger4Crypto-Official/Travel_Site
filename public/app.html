@@ -286,8 +286,8 @@ function openBooking(offer){
   const sheet=el('<div class="sheet"></div>');
   sheet.appendChild(el('<div class="grab"></div>'));
   sheet.appendChild(el('<h2 class="view-title" style="margin-top:0">'+(demo?'Try a demo booking':'Confirm your booking')+'</h2>'));
-  if(demo) sheet.appendChild(demoNotice());
   sheet.appendChild(el('<div class="sub">'+esc(offer.title||offer.provider||'')+'</div>'));
+  if(demo) sheet.appendChild(demoNotice());
   sheet.appendChild(el('<div class="row"><div class="field"><label>Given name</label><input id="b_given" value="'+esc((state.me.email||'').split("@")[0])+'"></div><div class="field"><label>Family name</label><input id="b_family" placeholder="Traveler"></div></div>'));
   sheet.appendChild(el('<div class="field"><label>Contact email</label><input id="b_email" type="email" value="'+esc(state.me.email)+'"></div>'));
   const fees=el('<div class="card" style="background:rgba(255,255,255,0.03)"></div>');

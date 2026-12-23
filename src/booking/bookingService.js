@@ -101,14 +101,18 @@ export class BookingService {
     }
 
     const status = booking.status || 'confirmed';
+    // Looked up before the transaction, which must not wait for exchange rates.
+    const usdTotal = this.loyalty ? await this.loyalty.usdTotal(priceSnapshot) : null;
+    const booked = { at: this.now(), status, note: 'Booked' };
+    if (this.loyalty && usdTotal === null) booked.note = 'Booked. No points were added: this price could not be converted to USD.';
     try {
       return await this.transaction(async (tx) => {
         const order = await tx.orders.update(pending.id, {
           status,
           total: round2(numberOr(offer.price.total, 0) + serviceFee),
           providerRef: booking.providerRef, confirmation: booking.confirmation,
-          bookedPrice: booking.bookedPrice || null,
-          history: [...pending.history, { at: this.now(), status, note: 'Booked' }]
+          bookedPrice: booking.bookedPrice || null, usdTotal,
+          history: [...pending.history, booked]
         });
         // Award loyalty points to the signed-in member who booked.
         const earned = this.loyalty ? await this.loyalty.earnForBooking(owner, order, tx) : null;

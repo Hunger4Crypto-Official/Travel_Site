@@ -580,31 +580,17 @@ paths:
       security: []
       summary: The signed-in member's loyalty balance, tier multiplier, and transaction history.
       responses:
-        '200': { description: Balance, multiplier, points-per-USD, and recent transactions. }
+        '200': { description: 'Balance (below zero after a claw-back of used points), points earned per USD, whether redemption is open, and the transaction history.' }
         '401': { description: Not signed in. }
         '404': { description: Loyalty is not enabled on this deployment. }
   /v1/loyalty/redeem:
     post:
       security: []
-      summary: Redeem loyalty points for account credit (100 points per USD).
-      parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [points]
-              properties:
-                points: { type: integer, minimum: 1 }
+      summary: Not open yet. Points cannot be redeemed; always answers 503 and changes nothing.
       responses:
-        '200': { description: The new balance and the credit granted. }
-        '400': { description: Invalid amount or not enough points. }
         '401': { description: Not signed in. }
         '404': { description: Loyalty is not enabled. }
-        '409': { description: 'A request with this Idempotency-Key is still running, or its outcome is unknown.' }
-        '422': { description: This Idempotency-Key was already used with a different body. }
+        '503': { description: Points cannot be redeemed yet. The balance is unchanged. }
   /v1/assistant:
     get:
       security: []

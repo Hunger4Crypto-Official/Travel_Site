@@ -345,7 +345,8 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
       if (pathname === '/v1/loyalty') {
         return ok(200, await loyaltyService.summary(identity.user), { principal: userPrincipal });
       }
-      return await once(userPrincipal, 200, { principal: userPrincipal }, (body) => loyaltyService.redeem(identity.user, body.points));
+      // Nothing would honor a credit yet, so the points stay where they are.
+      return fail(503, 'Points cannot be redeemed yet. Your balance is unchanged.');
     } catch (err) {
       const statusCode = err.statusCode || 500;
       const message = publicMessage(err, statusCode);

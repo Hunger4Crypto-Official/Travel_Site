@@ -50,7 +50,7 @@ test('createOrder books, adds a tier-aware service fee, and returns the order', 
 
 test('a wired loyalty service earns points for members and is skipped for non-members', async () => {
   const seen = [];
-  const loyalty = { earnForBooking: (owner) => { seen.push(owner); return owner.startsWith('user:') ? { points: 42 } : null; } };
+  const loyalty = { usdTotal: async () => 200, earnForBooking: (owner) => { seen.push(owner); return owner.startsWith('user:') ? { points: 42 } : null; } };
   const { service } = makeService([fakeAdapter()]);
   service.loyalty = loyalty;
   const member = await service.createOrder({ type: 'flights', offer: offer(), passengers: goodPax, contact: goodContact }, { principal: 'user:1', tier: 'free' });
@@ -60,9 +60,22 @@ test('a wired loyalty service earns points for members and is skipped for non-me
   assert.deepEqual(seen, ['user:1', 'anonymous']);
 });
 
+test('a booking earns by its US dollar value, and still succeeds when no rate is available', async () => {
+  const seen = [];
+  const { service } = makeService([fakeAdapter()]);
+  service.loyalty = { usdTotal: async (price) => (price.currency === 'JPY' ? price.total / 150 : null), earnForBooking: (owner, order) => { seen.push(order.usdTotal); return null; } };
+  const book = (currency) => service.createOrder({ type: 'flights', offer: offer({ price: { total: 150000, currency } }), passengers: goodPax, contact: goodContact }, { principal: 'user:1' });
+  assert.equal((await book('JPY')).history.at(-1).note, 'Booked');
+  const unknown = await book('XXX');
+  assert.equal(unknown.status, 'confirmed');
+  assert.match(unknown.history.at(-1).note, /No points were added/);
+  assert.deepEqual(seen, [1000, null]);
+});
+
 test('cancelling claws back earned loyalty, and skips it when nothing was earned', async () => {
   const reversed = [];
   const loyalty = {
+    usdTotal: async () => 200,
     earnForBooking: (owner) => (owner === 'user:1' ? { points: 42 } : null),
     reverseForBooking: (owner, order) => { reversed.push(order.id); return { points: order.loyaltyEarned }; }
   };

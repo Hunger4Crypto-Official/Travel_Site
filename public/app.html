@@ -488,8 +488,8 @@ function renderAccount(v){
   const loy=el('<div class="card"></div>'); loy.innerHTML='<div style="font-weight:700;margin-bottom:6px">Loyalty</div><div class="empty" style="padding:10px">Loading...</div>'; v.appendChild(loy);
   api('/v1/loyalty').then(d=>{
     loy.innerHTML='<div style="font-weight:700;margin-bottom:10px">Loyalty</div>';
-    loy.appendChild(el('<div class="stat"><b>'+d.balance+'</b><span>points &middot; '+d.multiplier+'x earning &middot; '+d.pointsPerUsd+' pts = 1 USD</span></div>'));
-    if(d.balance>0){ const r=el('<button class="btn ghost" style="margin-top:12px">Redeem '+d.balance+' points for credit</button>'); r.onclick=()=>redeem(d.balance); loy.appendChild(r); }
+    loy.appendChild(el('<div class="stat"><b>'+d.balance+'</b><span>points</span></div>'));
+    loy.appendChild(el('<div class="sub" style="margin:8px 0 0;font-size:12px">You earn '+d.multiplier+' per USD on bookings made here. Points cannot be spent yet.'+(d.balance<0?' The balance is below zero because a cancelled trip took back points already used.':'')+'</div>'));
   }).catch(()=>{ loy.innerHTML='<div class="sub">Loyalty unavailable</div>'; });
 
   const watch=el('<div class="card"></div>'); watch.innerHTML='<div style="font-weight:700;margin-bottom:6px">Price watches</div><div id="watchList" class="empty" style="padding:10px">Loading...</div>'; v.appendChild(watch); loadWatches();
@@ -522,7 +522,6 @@ async function subscribe(tier){
   }catch(e){ if(e.status && e.status<500 && e.status!==409) delete subscribeKeys[tier]; toast(e.message); }
 }
 async function cancelSub(){ try{ const d=await api('/v1/billing/cancel',{method:'POST'}); state.me=d.member; toast('Membership cancelled'); go('account'); }catch(e){ toast(e.message); } }
-async function redeem(points){ try{ const d=await api('/v1/loyalty/redeem',{method:'POST',body:{points:points}}); toast('Redeemed for '+d.creditUsd+' USD credit'); go('account'); }catch(e){ toast(e.message); } }
 
 /* ---------- Watches ---------- */
 async function createWatch(){

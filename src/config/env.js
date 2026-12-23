@@ -121,7 +121,7 @@ export function loadConfig(env = process.env) {
     stripePriceSilver: env.STRIPE_PRICE_SILVER || null,
     stripePriceGold: env.STRIPE_PRICE_GOLD || null,
 
-    // Loyalty program (/v1/loyalty): points earned on bookings, redeemed for credit.
+    // Loyalty program (/v1/loyalty): points earned on bookings.
     loyaltyEnabled: env.LOYALTY_ENABLED !== 'false',
     loyaltyFile: env.LOYALTY_FILE || null,
     loyaltyMaxEntries: values.LOYALTY_MAX_ENTRIES,

@@ -200,10 +200,11 @@ export function createPostgresStores({ query: runQuery, connect = null, now = ()
     },
 
     // Balance changes are single statements so that two requests for the same
-    // member can never both start from the same old balance.
+    // member can never both start from the same old balance. As in AccountStore, a
+    // claw-back can take the balance below zero.
     async addPoints(id, delta) {
       const { rows } = await query(
-        `UPDATE accounts SET loyalty_points = GREATEST(0, loyalty_points + $2), updated_at = $3
+        `UPDATE accounts SET loyalty_points = loyalty_points + $2, updated_at = $3
          WHERE id = $1 RETURNING *`,
         [id, delta, now()]
       );

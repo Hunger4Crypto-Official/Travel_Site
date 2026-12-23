@@ -179,3 +179,14 @@ test('the sign-up screen promises only what a free account gets', () => {
   app.renderAuth(view);
   assert.doesNotMatch(view.text, /member rate|loyalty/i);
 });
+
+test('the loyalty card offers no redemption and explains a balance below zero', async () => {
+  const summary = { balance: -50, multiplier: 2, redemptionOpen: false, transactions: [] };
+  const { app, node, run } = loadApp({ fetch: async (path) => jsonResponse(200, { data: path === '/v1/loyalty' ? summary : { alerts: [] } }) });
+  run("state.me = { email: 'ada@example.com', tier: 'silver' }");
+  const view = node();
+  app.renderAccount(view);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(view.text, /-50 points.*You earn 2 per USD.*cannot be spent yet.*below zero/);
+  assert.doesNotMatch(view.text, /redeem|1 USD/i);
+});

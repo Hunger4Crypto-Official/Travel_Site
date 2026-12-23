@@ -131,17 +131,16 @@ fees.
 
 ## Loyalty program
 
-Every confirmed booking earns loyalty points equal to the trip total times the member's tier
-multiplier (Explorer 1x, Voyager 2x, Globetrotter 3x). `GET /v1/loyalty` shows the balance,
-multiplier, and transaction history; `POST /v1/loyalty/redeem` burns points for account credit at
-100 points per USD. Balances live on the member record; the ledger keeps the per-transaction
-history, and the two change in one transaction. The earn is wired into
-booking, so it is a real member benefit that compounds with the waived fees and member rates of the
-paid tiers. `LOYALTY_ENABLED=false` disables `/v1/loyalty`.
+Every confirmed booking earns one point per US dollar of the trip total, times the member's tier
+multiplier (Explorer 1x, Voyager 2x, Globetrotter 3x). Trips priced in another currency are converted
+first; when no exchange rate is available the booking still succeeds, earns nothing, and says so in
+its history. `GET /v1/loyalty` shows the balance, multiplier, and transaction history. Balances live
+on the member record; the ledger keeps the per-transaction history, and the two change in one
+transaction. Cancelling a trip takes its points back, below zero if they were already used.
 
-Together the paid tiers deliver concrete, honest member value: waived booking service fees
-(Globetrotter), higher loyalty multipliers, and the plumbing for provider closed-user-group rates
-to surface only to members when a supplier offers them.
+**Points cannot be redeemed yet.** No booking or subscription would honor a credit, so
+`POST /v1/loyalty/redeem` answers `503` and changes nothing; `docs/going-live.md` lists what it needs.
+`LOYALTY_ENABLED=false` disables `/v1/loyalty`.
 
 ## Natural-language search assistant (optional, local)
 
@@ -200,7 +199,7 @@ terms of every source are listed in [docs/compliance.md](docs/compliance.md#9-te
 Beyond the red-team fixes, a production-readiness pass added the operational safeguards a
 money-handling service needs:
 
-- **Idempotency.** `POST /v1/orders`, `/v1/billing/subscribe`, and `/v1/loyalty/redeem` accept an
+- **Idempotency.** `POST /v1/orders` and `/v1/billing/subscribe` accept an
   `Idempotency-Key` header, and the app always sends one. The key is recorded before anything
   happens and bound to the request body: a repeat replays the first response
   (`Idempotent-Replay: true`), one sent while the first is running gets `409`, and one with a different
@@ -265,7 +264,7 @@ The engine ships its own zero-dependency UI, served straight from `public/` with
   bar). It carries the full member journey: search flights/hotels/cars with all-in prices, a
   touch-first booking sheet that shows the trip total and the tier-aware service fee before you
   confirm, a booking confirmation with points earned, a Trips tab (view and cancel orders), and an
-  Account tab (membership tier and upgrade/cancel, loyalty balance and redemption, price watches).
+  Account tab (membership tier and upgrade/cancel, loyalty balance, price watches).
   It renders the trust machinery visibly: all-in totals, estimate warnings, freshness chips
   (live/cached/demo), "no paid placement", and a link to the trust manifest. Served with the app
   manifest, service worker, and icon at `/manifest.webmanifest`, `/sw.js`, and `/icon.svg`.
@@ -307,7 +306,7 @@ POST   /v1/billing/subscribe   {"tier":"gold"}   # upgrade to a paid tier
 POST   /v1/billing/cancel                        # cancel and downgrade to free
 POST   /v1/billing/webhook                       # gateway events (signature-verified)
 GET    /v1/loyalty                               # your points balance and history
-POST   /v1/loyalty/redeem   {"points":500}       # redeem points for account credit
+POST   /v1/loyalty/redeem                        # not open yet (503)
 GET /v1/airport/info?code=LAX
 GET /v1/flights/live?icao24=4b1814
 ```

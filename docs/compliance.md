@@ -100,8 +100,8 @@ set of real issues before any keys were deployed:
   `Retry-After`.
 - **No anonymous PII sharing.** Orders (passenger names, contact) require an authenticated caller;
   the shared `anonymous` owner can no longer read another person's booking.
-- **Loyalty clawback.** Cancelling an order reverses its awarded points, so book-then-cancel cannot
-  mint free credit.
+- **Loyalty clawback.** Cancelling an order reverses its awarded points in full, even below zero, so
+  book-then-cancel cannot mint free credit. Points are valued in USD and cannot be redeemed yet.
 - **Constant-time login.** Login runs the password hash even for unknown emails (decoy hash), so an
   attacker cannot enumerate accounts by timing.
 - One reported finding (obfuscated-IP SSRF bypass) was **verified as already mitigated**: the URL
@@ -126,8 +126,7 @@ limiting and requires an email provider to fully close.
 
 A subsequent production-readiness pass then hardened the operational surface:
 
-- **Idempotency for money mutations.** `POST /v1/orders`, `POST /v1/billing/subscribe`, and
-  `POST /v1/loyalty/redeem` honor an `Idempotency-Key` header, which the app always sends. The key is
+- **Idempotency for money mutations.** `POST /v1/orders` and `POST /v1/billing/subscribe` honor an `Idempotency-Key` header, which the app always sends. The key is
   claimed before the action starts and bound to the request body, so a repeat replays the first
   response (`Idempotent-Replay: true`) and a simultaneous duplicate is refused (`409`). Requests
   without a key, from other API clients, are not de-duplicated. Stored responses can contain the
@@ -169,5 +168,5 @@ or written permission. Terms change: read them again before launch. Last reviewe
 | adsb.lol | flight tracking | Data reported as ODbL, which allows commercial use with attribution. The service asks production users to get in touch. | On. Credit adsb.lol wherever a position is shown. |
 | OpenStreetMap (Overpass) | nearby places | ODbL, attribution shown. The public server is [meant for light use](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html), about 10,000 requests a day; run your own beyond that. | On, cached and rate limited. |
 | Wikivoyage | destination guides | CC BY-SA 4.0, attribution and link shown. Requests must name a contact (`OUTBOUND_USER_AGENT`). | On, cached and rate limited. |
-| Frankfurter | currency conversion | Open source, European Central Bank rates, no key. | Off until `CURRENCY_CONVERSION_ENABLED=true`. |
+| Frankfurter | currency conversion | Open source, European Central Bank rates, no key. | Search prices: off until `CURRENCY_CONVERSION_ENABLED=true`. Loyalty points: asked only when a trip priced in another currency is booked. |
 | Nager.Date | public holidays | Open source, no key, no stated limit. | On, cached and rate limited. |

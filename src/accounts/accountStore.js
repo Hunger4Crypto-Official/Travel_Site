@@ -96,12 +96,14 @@ export class AccountStore {
     return null;
   }
 
-  // Add (or, with a negative delta, claw back) points, never below zero.
+  // Add points or, with a negative delta, claw them back. The result can be below
+  // zero: points that were already spent are still owed.
   addPoints(id, delta) {
     const user = this.byId.get(id);
-    return user ? this.update(id, { loyaltyPoints: Math.max(0, (user.loyaltyPoints ?? 0) + delta) }) : null;
+    return user ? this.update(id, { loyaltyPoints: (user.loyaltyPoints ?? 0) + delta }) : null;
   }
 
+  // For when redemption opens (docs/going-live.md); nothing calls it yet.
   // Deduct points only when the balance covers them; null when it does not.
   spendPoints(id, points) {
     const user = this.byId.get(id);

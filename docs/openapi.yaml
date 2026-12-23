@@ -518,15 +518,36 @@ paths:
         '404': { description: Order not found (or not owned by the caller). }
     delete:
       security: []
-      summary: Cancel one of the caller's orders.
+      summary: Cancel one of the caller's orders on the terms of its latest refund quote.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: quote
+          required: false
+          description: The quote from POST /v1/orders/{id}/cancellation. Required, except to finish an order that is already cancel_pending.
+          schema: { type: string }
+      responses:
+        '200': { description: 'The cancelled order, with its refund (amount null when the supplier did not state one).' }
+        '404': { description: Order not found (or not owned by the caller). }
+        '409': { description: 'No valid quote was given, the supplier refused, the order is not confirmed, or a cancellation is already running. Nothing was cancelled by this request.' }
+        '502': { description: 'The supplier did not confirm. The order is cancel_pending; repeat the request to find out.' }
+  /v1/orders/{id}/cancellation:
+    post:
+      security: []
+      summary: Quote what cancelling would refund. Cancels nothing.
       parameters:
         - in: path
           name: id
           required: true
           schema: { type: string }
       responses:
-        '200': { description: The cancelled order, with any refund. }
+        '200': { description: 'The `quote` to confirm with, the `refund` (amount null when unknown), and `expiresAt` in epoch milliseconds.' }
         '404': { description: Order not found (or not owned by the caller). }
+        '409': { description: The order is not confirmed. }
+        '502': { description: The supplier could not be reached. The booking is still active. }
   /v1/billing:
     get:
       security: []

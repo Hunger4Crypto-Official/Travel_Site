@@ -97,10 +97,13 @@ Search finds the lowest price; booking closes the loop. `POST /v1/orders` books 
 through an aggregator that is the merchant of record (Duffel for flights, a bedbank such as
 Hotelbeds for hotels), so the club owns the member relationship without taking on card processing
 or ticketing liability directly. Orders are owner-scoped: `GET /v1/orders` lists yours,
-`GET /v1/orders/<id>` fetches one, `DELETE /v1/orders/<id>` cancels it.
+`GET /v1/orders/<id>` fetches one. Cancelling takes two steps: `POST /v1/orders/<id>/cancellation`
+quotes the refund and changes nothing, then `DELETE /v1/orders/<id>?quote=<quote>` cancels.
 
 - **Order lifecycle:** `pending -> confirmed` on a successful booking, `failed` (persisted and
-  auditable) when the aggregator declines, and `cancelled` (with any refund) after a cancel.
+  auditable) when the aggregator declines. A cancellation is `cancel_pending` until the supplier
+  confirms it, then `cancelled` (with the refund). If the supplier's answer is lost it stays pending,
+  and repeating the `DELETE` finds out; if the supplier refuses, the order is `confirmed` again.
 - **All-in, tier-aware pricing:** the trip total plus a booking service fee, disclosed separately.
   The Globetrotter (gold) tier has the fee waived; other tiers pay a flat percentage.
 - **Not open for real bookings yet.** Neither adapter takes payment or completes a supplier order
@@ -310,7 +313,8 @@ GET    /v1/me                                    # the signed-in member (tier, b
 GET    /v1/orders                                # list your booking orders
 POST   /v1/orders   {"type":"flights","offer":{...},"passengers":[{"givenName":"Ada","familyName":"Lovelace"}],"contact":{"email":"you@example.com"}}
 GET    /v1/orders/<id>                           # fetch one order
-DELETE /v1/orders/<id>                           # cancel one order
+POST   /v1/orders/<id>/cancellation              # quote the refund (cancels nothing)
+DELETE /v1/orders/<id>?quote=<quote>             # cancel one order on that quote
 GET    /v1/billing                               # your subscription and the plans on sale
 POST   /v1/billing/subscribe   {"tier":"gold"}   # start or change a plan (answers with checkoutUrl)
 POST   /v1/billing/cancel                        # cancel and downgrade to free

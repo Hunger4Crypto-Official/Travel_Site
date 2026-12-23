@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { getTier } from '../accounts/membership.js';
 import { verifyOfferLock } from './offerLock.js';
 
@@ -9,12 +10,18 @@ const DEFAULT_FEE_RATE = 0.02; // 2% booking service fee, waived for the top tie
 const MAX_PASSENGERS = 9;
 // Cancellation is as easy as booking (FTC click-to-cancel expectation), stated
 // upfront on every order.
-const CANCELLATION_POLICY = 'Cancel anytime from your trips. Any refund follows the provider policy and is shown when you cancel.';
+const CANCELLATION_POLICY = 'Cancel anytime from your trips. Any refund follows the provider policy and is shown before you confirm.';
+// How long a refund quote can be confirmed when the supplier sets no earlier limit.
+const CANCEL_QUOTE_TTL_MS = 30 * 60 * 1000;
+// Longer than the supplier calls of one attempt. An older one was cut off, for
+// example by a restart, and may be repeated.
+const CANCEL_ATTEMPT_MS = 60000;
 
 // Orchestrates booking over an OrderStore and a set of aggregator adapters
 // (Duffel for flights, a bedbank for hotels). The adapter is the merchant of
 // record; this service owns validation, the tier-aware service fee, owner
-// scoping, and the order lifecycle (pending -> confirmed/failed -> cancelled).
+// scoping, and the order lifecycle (pending -> confirmed/failed,
+// then confirmed -> cancel_pending -> cancelled).
 export class BookingService {
   constructor({ store, transaction = null, adapters = [], loyalty = null, offerSecret = null, production = false, now = () => Date.now(), feeRate = DEFAULT_FEE_RATE } = {}) {
     this.store = store;
@@ -134,9 +141,7 @@ export class BookingService {
   }
 
   async getOrder(id, context = {}) {
-    const order = await this.store.get(id);
-    if (!order || order.owner !== ownerOf(context)) throw notFound('Order not found');
-    return publicOrder(order);
+    return publicOrder(await this.ownOrder(id, context));
   }
 
   async listOrders(context = {}) {
@@ -144,25 +149,101 @@ export class BookingService {
     return { orders, count: orders.length };
   }
 
-  async cancelOrder(id, context = {}) {
+  async ownOrder(id, context) {
     const order = await this.store.get(id);
     if (!order || order.owner !== ownerOf(context)) throw notFound('Order not found');
-    if (order.status === 'cancelled') return publicOrder(order);
+    return order;
+  }
 
+  cancellationAdapter(order) {
     const adapter = this.adapterFor(order.type);
     if (!adapter) throw badRequest(`Cancellation is not available for ${order.type}`);
-    const result = await adapter.cancel({ providerRef: order.providerRef });
+    return adapter;
+  }
+
+  // Step one of cancelling: what the member would get back. Nothing is cancelled.
+  // The quote is kept on the order, and only the latest one can be confirmed.
+  async quoteCancellation(id, context = {}) {
+    const order = await this.ownOrder(id, context);
+    if (order.status !== 'confirmed') throw notCancellable(order);
+    let quoted;
+    try {
+      quoted = await this.cancellationAdapter(order).quoteCancel({ providerRef: order.providerRef, bookedPrice: order.bookedPrice });
+    } catch (err) {
+      err.expose = true; // the adapters write these messages for the traveler
+      throw err;
+    }
+    const cancellation = {
+      id: randomUUID(),
+      supplierQuoteId: quoted.quoteId ?? null,
+      refund: quoted.refund ?? null,
+      expiresAt: Math.min(quoted.expiresAt ?? Infinity, this.now() + CANCEL_QUOTE_TTL_MS)
+    };
+    if (!await this.store.update(id, { cancellation }, { ifStatus: 'confirmed' })) throw notCancellable(await this.store.get(id));
+    return { orderId: id, quote: cancellation.id, refund: cancellation.refund, expiresAt: cancellation.expiresAt, live: order.live };
+  }
+
+  // Step two: cancel on the terms of that quote. The order is cancel_pending while
+  // the supplier is asked, and cancelled only once the supplier confirms. When the
+  // outcome is unknown it stays pending, and calling this again (no quote needed)
+  // finds out.
+  async cancelOrder(id, context = {}, { quote = null } = {}) {
+    let order = await this.ownOrder(id, context);
+    if (order.status === 'cancelled') return publicOrder(order);
+    const adapter = this.cancellationAdapter(order);
+
+    if (order.status === 'confirmed') {
+      const agreed = order.cancellation;
+      if (!quote || agreed?.id !== quote) throw conflict('Check what you would get back first, then confirm the cancellation.');
+      if (this.now() > agreed.expiresAt) throw conflict('That refund quote has expired. Please check the refund again.');
+    } else if (order.status !== 'cancel_pending') {
+      throw notCancellable(order);
+    } else if (this.now() - (order.cancellation?.attemptAt ?? -Infinity) < CANCEL_ATTEMPT_MS) {
+      throw notCancellable(order);
+    }
+
+    // Of two overlapping requests, only the one that changes the status goes on.
+    order = await this.store.update(id, {
+      status: 'cancel_pending', lastError: null, cancellation: { ...order.cancellation, attemptAt: this.now() },
+      history: order.status === 'cancel_pending' ? order.history : [...(order.history || []), { at: this.now(), status: 'cancel_pending', note: 'Cancellation requested' }]
+    }, { ifStatus: order.status });
+    if (!order) throw notCancellable(await this.store.get(id));
+
+    let result;
+    try {
+      result = await adapter.confirmCancel({ providerRef: order.providerRef, bookedPrice: order.bookedPrice, quoteId: order.cancellation.supplierQuoteId });
+    } catch (err) {
+      await this.cancellationFailed(order, err);
+    }
+
     const updated = await this.transaction(async (tx) => {
-      const cancelled = await tx.orders.update(id, {
-        status: 'cancelled', cancelledAt: this.now(), refund: result.refund || null,
-        history: [...(order.history || []), { at: this.now(), status: 'cancelled', note: 'Cancelled' }]
-      }, { ifStatus: order.status });
+      const patch = {
+        status: 'cancelled', cancelledAt: this.now(), refund: result.refund ?? order.cancellation.refund,
+        history: [...order.history, { at: this.now(), status: 'cancelled', note: 'Cancelled' }]
+      };
+      // The supplier's word counts, even if another request put the order back to
+      // confirmed meanwhile. Only one of them makes the change.
+      const cancelled = await tx.orders.update(id, patch, { ifStatus: 'cancel_pending' })
+        ?? await tx.orders.update(id, patch, { ifStatus: 'confirmed' });
       // Claw back any loyalty points awarded for this order so a book-then-cancel
-      // loop cannot mint free credit. Only the request that made the change does.
+      // loop cannot mint free credit.
       if (cancelled && this.loyalty && order.loyaltyEarned) await this.loyalty.reverseForBooking(order.owner, order, tx);
       return cancelled;
     });
     return publicOrder(updated ?? await this.store.get(id));
+  }
+
+  async cancellationFailed(order, err) {
+    if (err.refused) {
+      await this.store.update(order.id, {
+        status: 'confirmed', cancellation: null, lastError: err.message,
+        history: [...order.history, { at: this.now(), status: 'confirmed', note: 'The supplier did not accept the cancellation' }]
+      }, { ifStatus: 'cancel_pending' });
+      throw conflict('The supplier did not accept this cancellation. Your booking is still active. Please check the refund again.');
+    }
+    // attemptAt is cleared so that the member can try again at once.
+    await this.store.update(order.id, { lastError: err.message, cancellation: { ...order.cancellation, attemptAt: null } }, { ifStatus: 'cancel_pending' });
+    throw Object.assign(new Error('We could not confirm the cancellation yet. Please try again in a moment. Until your trip shows as cancelled, treat it as still booked.', { cause: err }), { statusCode: 502, expose: true });
   }
 
   // Globetrotter (gold) has waived booking service fees; every other tier pays
@@ -261,6 +342,19 @@ function badRequest(message) {
   const err = new Error(message);
   err.statusCode = 400;
   return err;
+}
+
+function conflict(message) {
+  const err = new Error(message);
+  err.statusCode = 409;
+  return err;
+}
+
+function notCancellable(order) {
+  return conflict({
+    cancel_pending: 'This cancellation is already being processed. Please check again in a minute.',
+    cancelled: 'This booking is already cancelled.'
+  }[order?.status] ?? 'Only a confirmed booking can be cancelled.');
 }
 
 function unavailable(message) {

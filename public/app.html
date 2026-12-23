@@ -302,7 +302,7 @@ function openBooking(offer){
   fees.appendChild(el('<div class="kv"><span>Service fee'+(state.me.tier==='gold'?' <span class="save">waived</span>':'')+'</span><span>'+cur+' '+fee+'</span></div>'));
   fees.appendChild(el('<div class="kv total"><span>Total</span><span>'+cur+' '+total+'</span></div>'));
   sheet.appendChild(fees);
-  sheet.appendChild(el('<div class="sub" style="margin:10px 2px 0;font-size:11px">'+(demo?'You can cancel the demo from your trips.':'Cancel anytime from your trips. Any refund follows the provider policy and is shown when you cancel.')+'</div>'));
+  sheet.appendChild(el('<div class="sub" style="margin:10px 2px 0;font-size:11px">'+(demo?'You can cancel the demo from your trips.':'Cancel anytime from your trips. Any refund follows the provider policy and is shown before you confirm.')+'</div>'));
   const key=requestKey();
   const confirm=el('<button class="btn alt" style="margin-top:14px">'+action+'</button>');
   confirm.onclick=async()=>{ confirm.disabled=true; confirm.textContent='Booking...';
@@ -342,15 +342,39 @@ async function renderTrips(v){
     if(!data.orders.length){ box.appendChild(el('<div class="empty">No trips yet. Book one from Search.</div>')); return; }
     data.orders.forEach(o=>{
       const card=el('<div class="card"></div>');
-      const st=(o.live?'':'<span class="badge demo">'+DEMO_LABEL+'</span> ')+(o.status==='confirmed'?'<span class="badge'+(o.live?' live':'')+'">confirmed</span>':(o.status==='cancelled'?'<span class="badge">cancelled</span>':'<span class="badge">'+esc(o.status)+'</span>'));
-      const pts=o.loyaltyEarned?('+'+o.loyaltyEarned+' pts'):'all-in';
+      const st=(o.live?'':'<span class="badge demo">'+DEMO_LABEL+'</span> ')+(o.status==='confirmed'?'<span class="badge'+(o.live?' live':'')+'">confirmed</span>':(o.status==='cancelled'?'<span class="badge">cancelled</span>':'<span class="badge">'+esc(o.status==='cancel_pending'?'cancellation pending':o.status)+'</span>'));
+      const pts=o.loyaltyEarned&&o.status!=='cancelled'?('+'+o.loyaltyEarned+' pts'):'all-in';
       card.appendChild(el('<div class="offer"><div class="info"><div class="title">'+esc((o.offer&&o.offer.title)||o.type)+'</div><div class="meta">'+st+' '+esc(o.provider||'')+' &middot; '+esc(o.confirmation||'')+'</div></div><div class="price"><div class="amt">'+((o.price&&o.price.currency)||'USD')+' '+(o.total!=null?o.total:'-')+'</div><div class="cur">'+pts+'</div></div></div>'));
-      if(o.status==='confirmed'){ const c=el('<button class="btn danger" style="margin-top:12px">Cancel booking</button>'); c.onclick=async()=>{ c.disabled=true; try{ await api('/v1/orders/'+encodeURIComponent(o.id),{method:'DELETE'}); toast('Booking cancelled'); renderTrips(clear(v)); }catch(e){ c.disabled=false; toast(e.message); } }; card.appendChild(c); }
+      if(o.status==='cancelled') card.appendChild(el('<div class="sub" style="margin:10px 2px 0">'+esc(refundLine(o.refund,o.live,'Refund: '))+'</div>'));
+      if(o.status==='cancel_pending') card.appendChild(el('<div class="sub" style="margin:10px 2px 0">We asked for this cancellation but have no confirmation yet. Treat the trip as still booked.</div>'));
+      if(o.status==='confirmed'){ const c=el('<button class="btn danger" style="margin-top:12px">Cancel booking</button>'); c.onclick=async()=>{ c.disabled=true; await openCancelTrip(o,()=>renderTrips(clear(v))); c.disabled=false; }; card.appendChild(c); }
+      if(o.status==='cancel_pending'){ const c=el('<button class="btn danger" style="margin-top:12px">Check the cancellation again</button>'); c.onclick=async()=>{ c.disabled=true; await cancelTrip(o); renderTrips(clear(v)); }; card.appendChild(c); }
       box.appendChild(card);
     });
   }catch(e){ box.innerHTML='<div class="empty">'+esc(e.message)+'</div>'; }
 }
 function clear(v){ v.innerHTML=''; return v; }
+function refundLine(refund,live,label){
+  if(!live) return 'This was a demo booking. Nothing was charged, so there is nothing to refund.';
+  if(!refund||refund.amount==null) return 'The provider has not said how much is refunded.';
+  return Number(refund.amount)>0 ? label+money({total:refund.amount,currency:refund.currency}) : 'No refund: the provider keeps the full price.';
+}
+// Shows what cancelling gives back, and cancels only after the member confirms that.
+async function openCancelTrip(o,done){
+  let quoted;
+  try{ quoted=await api('/v1/orders/'+encodeURIComponent(o.id)+'/cancellation',{method:'POST'}); }catch(e){ toast(e.message); return; }
+  const {bg,sheet}=openSheet('Cancel this booking?');
+  sheet.appendChild(el('<div class="sub">'+esc((o.offer&&o.offer.title)||o.type)+'</div>'));
+  sheet.appendChild(el('<div class="card" style="text-align:center"><b>'+esc(refundLine(quoted.refund,o.live,'You get back '))+'</b>'+(o.live?'<div class="sub" style="margin:8px 0 0">Offer valid until '+esc(new Date(quoted.expiresAt).toLocaleString())+'</div>':'')+'</div>'));
+  if(o.loyaltyEarned) sheet.appendChild(el('<div class="sub" style="margin:0 2px 10px">The '+Number(o.loyaltyEarned)+' points from this trip are taken back.</div>'));
+  const ok=el('<button class="btn danger">Confirm cancellation</button>'); ok.onclick=async()=>{ ok.disabled=true; await cancelTrip(o,quoted.quote); bg.remove(); done(); };
+  const no=el('<button class="btn ghost" style="margin-top:8px">Keep my booking</button>'); no.onclick=()=>bg.remove();
+  sheet.appendChild(ok); sheet.appendChild(no);
+}
+async function cancelTrip(o,quote){
+  try{ await api('/v1/orders/'+encodeURIComponent(o.id)+(quote?'?quote='+encodeURIComponent(quote):''),{method:'DELETE'}); toast('Booking cancelled'); }
+  catch(e){ toast(e.message); }
+}
 
 /* ---------- Concierge ---------- */
 function wxIcon(desc){
@@ -548,9 +572,9 @@ function openPlan(p,b){
   const ul=el('<ul class="clean"></ul>'); p.benefits.forEach(x=>ul.appendChild(el('<li>'+esc(x)+'</li>'))); sheet.appendChild(ul);
   if(b.mode!=='live') sheet.appendChild(el('<div class="card" style="text-align:center"><span class="badge demo">DEMO, no real payment</span><div class="sub" style="margin:10px 0 0">'+(b.mode==='test'?'This uses the test page of our payment provider. Only test cards work.':'The plan starts at once and nothing is charged.')+'</div></div>'));
   const price='USD '+Number(p.priceMonthlyUsd).toFixed(2);
-  sheet.appendChild(el('<div class="sub" style="margin:12px 2px">'+(b.subscriptionTier
-    ?'Your current plan changes to '+esc(p.name)+'. The price difference for the rest of this billing month is charged, or credited to later payments, right away. After that you pay '+price
-    :'You pay '+price+' today and '+price)+' every month. It renews automatically until you cancel. You can cancel at any time under Account: the plan then ends right away, and the month already paid is not refunded.</div>'));
+  sheet.appendChild(el('<div class="sub" style="margin:12px 2px">'+(b.mode==='live'?'From today, ':'With a real payment, ')+(b.subscriptionTier
+    ?'your current plan changes to '+esc(p.name)+'. The price difference for the rest of this billing month is charged, or credited to later payments, right away. After that you pay '+price
+    :'you pay '+price+' now and '+price)+' every month. It renews automatically until you cancel. You can cancel at any time under Account: the plan then ends right away, and the month already paid is not refunded.</div>'));
   const label=b.subscriptionTier?'Agree and switch plan':(b.mode==='demo'?'Agree and start the demo plan':'Agree and continue to payment');
   const ok=el('<button class="btn">'+label+'</button>');
   ok.onclick=async()=>{ ok.disabled=true; if(await subscribe(p.id)) bg.remove(); else ok.disabled=false; };

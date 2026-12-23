@@ -52,6 +52,10 @@ charging the traveler, or be rejected by the supplier.
 - **Who sells.** With a prepaid Duffel balance and Hotelbeds net rates the club charges the traveler
   and answers for the refund, so it is the seller. Settle that with counsel, along with Seller of
   Travel registration and a support contact, before the switch.
+- **Cancellation** is built: refund quote, confirmation, `cancel_pending`, and retry. Two things are
+  left. Hotelbeds could not be checked against its reference pages, so confirm in its test
+  environment that `cancellationFlag=SIMULATION` cancels nothing and that `hotel.cancellationAmount`
+  is the fee. And an order left `cancel_pending` waits for the traveler to retry: watch for old ones.
 - Run every step above against Duffel's test mode and the Hotelbeds test environment. Test keys
   already work outside production, and those orders stay labeled as demos.
 

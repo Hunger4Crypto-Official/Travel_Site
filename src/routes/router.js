@@ -33,6 +33,7 @@ const methodAllows = new Map([
 // dynamic, so they are matched by prefix rather than by an exact map key.
 function allowedMethods(pathname) {
   if (methodAllows.has(pathname)) return methodAllows.get(pathname);
+  if (/^\/v1\/orders\/[^/]+\/cancellation$/.test(pathname)) return 'POST, OPTIONS';
   if (pathname.startsWith('/v1/orders/')) return 'GET, DELETE, OPTIONS';
   return 'GET, OPTIONS';
 }
@@ -473,7 +474,8 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
     }
 
     // Managed booking. Owner-scoped orders; aggregators are the merchant of
-    // record. /v1/orders is the collection, /v1/orders/<id> a single order.
+    // record. /v1/orders is the collection, /v1/orders/<id> a single order, and
+    // POST /v1/orders/<id>/cancellation quotes the refund before a DELETE.
     if (pathname === '/v1/orders' || pathname.startsWith('/v1/orders/')) {
       if (!bookingService) return fail(404, 'Booking is not enabled on this deployment', { path: pathname });
       // Orders carry PII (passenger names, contact) and must never be shared by
@@ -490,14 +492,19 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
         }
         return ok(200, await bookingService.listOrders({ principal }), { principal });
       }
+      const [rawId, action, ...rest] = pathname.slice('/v1/orders/'.length).split('/');
+      if (action !== undefined && (action !== 'cancellation' || rest.length > 0)) return fail(404, 'Route not found', { path: pathname });
       let orderId;
       try {
-        orderId = decodeURIComponent(pathname.slice('/v1/orders/'.length));
+        orderId = decodeURIComponent(rawId);
       } catch {
         return fail(400, 'Invalid order id', { path: pathname });
       }
+      if (action) {
+        return ok(200, await bookingService.quoteCancellation(orderId, { principal }), { principal });
+      }
       if (req.method === 'DELETE') {
-        const cancelledOrder = await bookingService.cancelOrder(orderId, { principal });
+        const cancelledOrder = await bookingService.cancelOrder(orderId, { principal }, { quote: query.quote });
         audit({ actor: principal, action: 'order.cancel', target: orderId });
         return ok(200, cancelledOrder, { principal });
       }
@@ -625,8 +632,8 @@ function trustManifest(brand) {
       },
       {
         id: 'easy-cancellation',
-        promise: 'Cancelling a booking is as easy as making one, and any refund is shown to you.',
-        mechanism: 'DELETE /v1/orders/<id> from the Trips tab; order.cancellationPolicy is stated upfront and the refund is returned on cancel.'
+        promise: 'Cancelling a booking is as easy as making one, and any refund is shown to you before you confirm.',
+        mechanism: 'POST /v1/orders/<id>/cancellation quotes the refund and changes nothing; DELETE /v1/orders/<id>?quote=<quote> then cancels, both from the Trips tab. An order shows as cancelled only after the supplier confirms.'
       },
       {
         id: 'transparent-membership',

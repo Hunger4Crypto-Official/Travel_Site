@@ -29,9 +29,9 @@ comparable total first and cannot be bought (`ranking.paidPlacement=false`).
 
 FTC enforcement (ROSCA/Section 5; the $2.5B Amazon Prime settlement) targets "maze to cancel" flows.
 
-- **Bookings:** `order.cancellationPolicy` is stated upfront on the checkout sheet, and a booking is
-  cancelled with a single `DELETE /v1/orders/<id>` from the Trips tab. Any refund is returned and
-  shown to the member.
+- **Bookings:** `order.cancellationPolicy` is stated upfront on the checkout sheet. Cancelling from the
+  Trips tab first shows the refund and its deadline, and one more tap confirms. A trip is shown as
+  cancelled only after the supplier confirms it, and its card then shows the refund.
 - **Membership:** the price, the monthly renewal, and the cancellation terms are shown next to the
   button that agrees to them, before the payment page. `POST /v1/billing/cancel` cancels and
   downgrades immediately, from the same Account screen, after one confirmation that says what ends

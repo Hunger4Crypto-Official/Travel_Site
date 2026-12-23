@@ -155,8 +155,11 @@ function contract(name, open, options = {}) {
       assert.equal((await accounts.get(user.id)).tier, 'free');
 
       await booking.createOrder(request, context); // +200, total 400
-      const cancels = await Promise.all([booking.cancelOrder(order.id, context), booking.cancelOrder(order.id, context)]);
-      assert.deepEqual(cancels.map((o) => o.status), ['cancelled', 'cancelled']);
+      const { quote } = await booking.quoteCancellation(order.id, context);
+      const cancels = await Promise.allSettled([1, 2].map(() => booking.cancelOrder(order.id, context, { quote })));
+      assert.ok(cancels.some((o) => o.value?.status === 'cancelled'));
+      assert.ok(cancels.every((o) => o.value?.status === 'cancelled' || o.reason.statusCode === 409));
+      assert.equal((await booking.getOrder(order.id, context)).status, 'cancelled');
       assert.equal((await accounts.get(user.id)).loyaltyPoints, 200, 'overlapping cancels claw the points back once');
 
       assert.equal((await loyalty.summary(user)).transactions.length, 3);

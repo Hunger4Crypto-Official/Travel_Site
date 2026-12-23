@@ -15,18 +15,28 @@
 //      balance payment for the offer total.
 // This adapter handles step 2 only: `offer.id` MUST be a live Duffel offer id
 // obtained from a fresh search, and none of our search providers returns one
-// yet (see docs/going-live.md). Cancellation likewise is really a two-step
-// flow (create a pending cancellation, then confirm it via
-// POST /air/order_cancellations/{id}/actions/confirm); the confirm step is
-// omitted here for brevity and documented on the cancel path below.
+// yet (see docs/going-live.md).
+//
+// Cancellation is two steps as well: creating an order cancellation
+// (POST /air/order_cancellations) only asks what the refund would be, and
+// POST /air/order_cancellations/{id}/actions/confirm cancels the booking. Only
+// the latest quote can be confirmed, and only before its expires_at.
 
 import { createHash } from 'node:crypto';
+import { confirmCancellation } from './cancellation.js';
 
 // Deliberately permissive shape check, matching src/accounts/accountService.js.
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const ORDERS_URL = 'https://api.duffel.com/air/orders';
 const CANCELLATIONS_URL = 'https://api.duffel.com/air/order_cancellations';
+const SANDBOX_REF = 'duffel_sandbox_';
+const NO_REFUND = { amount: null, currency: null };
+
+// Duffel sends null when the airline would not say.
+function refundOf(data) {
+  return data.refund_amount == null ? NO_REFUND : { amount: Number(data.refund_amount), currency: data.refund_currency ?? null };
+}
 
 function badRequest(message) {
   const err = new Error(message);
@@ -86,7 +96,7 @@ export function createDuffelAdapter({ token = null, env = 'test', fetchJson = nu
     // --- Sandbox: deterministic simulation, no network -----------------------
     if (!live) {
       return {
-        providerRef: `duffel_sandbox_${offer.id}`,
+        providerRef: `${SANDBOX_REF}${offer.id}`,
         confirmation: simulatedConfirmation(offer.id),
         status: 'confirmed',
         bookedPrice: { total: offer.price.total, currency: offer.price.currency },
@@ -112,11 +122,7 @@ export function createDuffelAdapter({ token = null, env = 'test', fetchJson = nu
     try {
       response = await fetchJson(ORDERS_URL, {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Duffel-Version': 'v2',
-          'Content-Type': 'application/json'
-        },
+        headers: authHeaders(),
         body: JSON.stringify(body)
       });
     } catch (err) {
@@ -138,41 +144,52 @@ export function createDuffelAdapter({ token = null, env = 'test', fetchJson = nu
     };
   }
 
-  async function cancel({ providerRef } = {}) {
+  const authHeaders = () => ({
+    Authorization: `Bearer ${token}`,
+    'Duffel-Version': 'v2',
+    'Content-Type': 'application/json'
+  });
+
+  // True for a booking the sandbox made up. A real one is never "cancelled" here
+  // while Duffel is not connected.
+  function isSimulated(providerRef) {
     if (typeof providerRef !== 'string' || providerRef.trim() === '') {
       throw badRequest('A booking reference is required to cancel');
     }
+    if (providerRef.startsWith(SANDBOX_REF)) return true;
+    if (!live) throw Object.assign(upstreamFailure('This booking cannot be cancelled right now because the airline connection is off. It is still active.'), { refused: true });
+    return false;
+  }
 
-    // --- Sandbox: deterministic, no network ----------------------------------
-    if (!live) {
-      return { status: 'cancelled', refund: { amount: null, currency: null }, live: false };
-    }
-
-    // --- Live: create the order cancellation ---------------------------------
-    // Real Duffel requires a follow-up confirm call
-    // (POST /air/order_cancellations/{id}/actions/confirm) to finalize the
-    // refund; that confirm step is omitted here for brevity.
+  // Ask what cancelling would refund. This changes nothing.
+  async function quoteCancel({ providerRef } = {}) {
+    if (isSimulated(providerRef)) return { quoteId: null, refund: NO_REFUND, expiresAt: null };
     let response;
     try {
       response = await fetchJson(CANCELLATIONS_URL, {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Duffel-Version': 'v2',
-          'Content-Type': 'application/json'
-        },
+        headers: authHeaders(),
         body: JSON.stringify({ data: { order_id: providerRef } })
       });
     } catch (err) {
-      throw upstreamFailure('The booking could not be cancelled right now. Please try again.', err);
+      throw upstreamFailure('The refund could not be looked up right now. Your booking is still active. Please try again.', err);
     }
-
     const data = response?.data ?? {};
-    return {
-      status: 'cancelled',
-      refund: { amount: data.refund_amount ?? null, currency: data.refund_currency ?? null },
-      live: true
-    };
+    if (!data.id) throw upstreamFailure('The refund could not be looked up right now. Your booking is still active. Please try again.');
+    return { quoteId: data.id, refund: refundOf(data), expiresAt: Date.parse(data.expires_at) || null };
+  }
+
+  // Cancel the booking on the terms of that quote.
+  async function confirmCancel({ providerRef, quoteId } = {}) {
+    if (isSimulated(providerRef)) return { status: 'cancelled', refund: NO_REFUND };
+    if (typeof quoteId !== 'string' || quoteId === '') throw badRequest('A refund quote is required to cancel');
+    const url = `${CANCELLATIONS_URL}/${encodeURIComponent(quoteId)}`;
+    const { data } = await confirmCancellation({
+      confirm: () => fetchJson(`${url}/actions/confirm`, { method: 'POST', headers: authHeaders() }),
+      lookup: () => fetchJson(url, { headers: authHeaders() }),
+      done: (response) => Boolean(response?.data?.confirmed_at)
+    });
+    return { status: 'cancelled', refund: refundOf(data) };
   }
 
   return {
@@ -187,6 +204,7 @@ export function createDuffelAdapter({ token = null, env = 'test', fetchJson = nu
     now,
     canBook,
     book,
-    cancel
+    quoteCancel,
+    confirmCancel
   };
 }

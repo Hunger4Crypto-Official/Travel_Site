@@ -205,7 +205,7 @@ test('a plan shows its price, renewal, and cancellation terms before the button 
   assert.match(box.text, /Voyager USD 9\.99 per month.*Globetrotter USD 24\.99 per month/);
   box.find(/Choose Globetrotter/).onclick();
   assert.deepEqual(sent, [], 'choosing a plan only opens the terms');
-  assert.match(body.text, /You pay USD 24\.99 today and USD 24\.99 every month\. It renews automatically until you cancel\..*not refunded/);
+  assert.match(body.text, /From today, you pay USD 24\.99 now and USD 24\.99 every month\. It renews automatically until you cancel\..*not refunded/);
   await body.find(/Agree and continue to payment/).onclick();
   assert.deepEqual(sent, [['/v1/billing/subscribe', '{"tier":"gold"}']]);
   assert.deepEqual(visited, ['https://checkout.stripe.com/c/1']);
@@ -257,4 +257,37 @@ test('after paying, the app waits for the confirmed plan instead of assuming it'
   const back = loadApp({ search: '?billing=cancelled', fetch: async () => jsonResponse(404, {}) });
   await back.app.boot();
   assert.match(back.body.text, /Nothing was charged/);
+});
+
+test('cancelling a trip shows the refund and its deadline, and cancels only when confirmed', async () => {
+  const sent = [];
+  const quote = { quote: 'q1', refund: { amount: 90.8, currency: 'GBP' }, expiresAt: 1_900_000_000_000 };
+  const live = order({ live: true, loyaltyEarned: 300 });
+  const { app, node, body, run } = loadApp({ fetch: async (path, init) => { sent.push(`${init.method} ${path}`); return jsonResponse(200, { data: path.endsWith('/cancellation') ? quote : { orders: [live] } }); } });
+  run("state.me = { email: 'ada@example.com', tier: 'free' }");
+  const view = node();
+  await app.renderTrips(view);
+  await view.find(/Cancel booking/).onclick();
+  assert.deepEqual(sent, ['GET /v1/orders', 'POST /v1/orders/o1/cancellation'], 'one tap cancels nothing');
+  assert.match(body.text, /You get back GBP 90\.8.*Offer valid until.*300 points from this trip are taken back/);
+  await body.find(/Confirm cancellation/).onclick();
+  assert.equal(sent[2], 'DELETE /v1/orders/o1?quote=q1');
+});
+
+test('a trip card says what was refunded, and when a cancellation is not confirmed yet', async () => {
+  const card = async (over) => {
+    const { app, node, run } = loadApp({ fetch: async () => jsonResponse(200, { data: { orders: [order(over)] } }) });
+    run("state.me = { email: 'ada@example.com', tier: 'free' }");
+    const view = node();
+    await app.renderTrips(view);
+    return view.text;
+  };
+  const cancelled = { status: 'cancelled', live: true };
+  assert.match(await card({ ...cancelled, refund: { amount: 540, currency: 'USD' } }), /Refund: USD 540/);
+  assert.match(await card({ ...cancelled, refund: { amount: 0, currency: 'USD' } }), /No refund/);
+  assert.match(await card({ ...cancelled, refund: { amount: null, currency: null } }), /has not said how much/);
+  assert.match(await card({ status: 'cancelled' }), /nothing to refund/);
+  const pending = await card({ status: 'cancel_pending', live: true });
+  assert.match(pending, /cancellation pending.*still booked.*Check the cancellation again/);
+  assert.doesNotMatch(pending, /Cancel booking/);
 });

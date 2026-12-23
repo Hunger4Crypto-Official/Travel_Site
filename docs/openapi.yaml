@@ -366,6 +366,7 @@ paths:
               description: HttpOnly, SameSite=Lax session cookie (Secure in production).
               schema: { type: string }
         '401': { description: Invalid email or password. }
+        '429': { description: Too many attempts from this address or for this account. See Retry-After. }
         '404': { description: Accounts are not enabled on this deployment. }
   /v1/auth/logout:
     post:

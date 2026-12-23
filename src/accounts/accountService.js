@@ -16,9 +16,12 @@ const DECOY_HASH = await hashPassword('decoy-account-benchmark-value');
 // Public results never carry the password hash: publicUser() is the only shape
 // that leaves this service toward a response.
 export class AccountService {
-  constructor({ store, sessions }) {
+  constructor({ store, sessions, loginLimiter = null }) {
     this.store = store;
     this.sessions = sessions;
+    // Counts wrong passwords per email address, whichever addresses they come
+    // from. The per-IP limit in the router cannot see a distributed attempt.
+    this.loginLimiter = loginLimiter;
   }
 
   async signup(input = {}) {
@@ -30,6 +33,15 @@ export class AccountService {
 
   async login(input = {}) {
     const email = normalizeEmail(input.email);
+    // Taken before the password is checked, so parallel guesses all count, and
+    // given back on success. An unknown address is limited just the same, so the
+    // limit does not reveal which ones are registered.
+    if (this.loginLimiter && !this.loginLimiter.consume(email)) {
+      const err = new Error('Too many sign-in attempts for this account. Please wait a few minutes and try again.');
+      err.statusCode = 429;
+      err.retryAfter = this.loginLimiter.retryAfterSeconds();
+      throw err;
+    }
     const user = await this.store.findByEmail(email);
     // Always verify against a real hash (the decoy when the user is absent) so
     // both branches do equal scrypt work and cannot be timed apart.
@@ -37,6 +49,7 @@ export class AccountService {
     if (!user || !passwordOk) {
       throw unauthorized('Invalid email or password');
     }
+    this.loginLimiter?.reset(email);
     return { user: publicUser(user), token: this.sessions.issue(user.id, user.tokenGeneration) };
   }
 

@@ -1,33 +1,39 @@
 # THE Travel Club - local / single-host composition.
 #
 # NOTE ON TLS AND PROXYING:
-# The `app` service speaks plain HTTP and trusts a bounded number of proxy hops
-# (TRUST_PROXY_HOPS) when reading X-Forwarded-For. Put a trusted reverse proxy
-# (nginx, Caddy, an ALB, etc.) in front of `app` that terminates TLS, adds HSTS,
-# and OVERWRITES the X-Forwarded-For header with the real client IP so a client
-# cannot spoof its address to defeat per-IP rate limits. Never expose `app`
-# directly to the public internet.
+# The `app` service speaks plain HTTP, so it is published on this machine only
+# (127.0.0.1) and ignores X-Forwarded-For (TRUST_PROXY_HOPS=0). To go public, run
+# a trusted reverse proxy (nginx, Caddy, etc.) on the host that terminates TLS,
+# adds HSTS, and OVERWRITES X-Forwarded-For with the real client IP, then set
+# TRUST_PROXY_HOPS=1. Without that setting every visitor behind the proxy shares
+# one rate limit; with it but no proxy, a client could forge its address. Change
+# APP_BIND only when the proxy runs on another machine, on a private network.
+#
+# Compose stops with an error until SESSION_SECRET, OFFER_SIGNING_SECRET, and
+# POSTGRES_PASSWORD are set, in the shell or in a .env file next to this one.
+# `openssl rand -hex 32` makes a good value for each. The password becomes part
+# of a URL, so keep it to letters and digits.
 
 services:
   app:
     build: .
     restart: unless-stopped
     ports:
-      - "${APP_PORT:-3000}:3000"
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-3000}:3000"
     environment:
       NODE_ENV: production
       PORT: 3000
       # Connection strings point at the sibling services on the compose network.
       # Members, orders, and points are stored here; migrations run at startup.
-      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-travel}:${POSTGRES_PASSWORD:-travel}@postgres:5432/${POSTGRES_DB:-travel}}
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-travel}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-travel}}
       # The rest of what must survive a restart is kept on the app-data volume.
       ALERTS_FILE: /app/data/alerts.jsonl
       PRICE_HISTORY_FILE: /app/data/price-history.jsonl
       AUDIT_LOG_FILE: /app/data/audit.jsonl
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       # Secrets - set stable values in production (do not rely on defaults).
-      SESSION_SECRET: ${SESSION_SECRET}
-      OFFER_SIGNING_SECRET: ${OFFER_SIGNING_SECRET}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET}
+      OFFER_SIGNING_SECRET: ${OFFER_SIGNING_SECRET:?set OFFER_SIGNING_SECRET}
       # Stripe (membership billing).
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET}
@@ -39,7 +45,7 @@ services:
       HOTELBEDS_SECRET: ${HOTELBEDS_SECRET}
       # CORS and trusted-proxy configuration.
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
-      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}
     volumes:
       - app-data:/app/data
     depends_on:
@@ -59,7 +65,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-travel}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-travel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-travel}
     volumes:
       - postgres-data:/var/lib/postgresql/data

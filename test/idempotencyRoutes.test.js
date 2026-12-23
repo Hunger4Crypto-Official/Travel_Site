@@ -15,12 +15,11 @@ import { IdempotencyStore } from '../src/utils/idempotencyStore.js';
 const logger = { info() {}, warn() {}, error() {}, debug() {} };
 const config = { allowedOrigins: ['*'], requireApiKey: true, apiKeys: ['client-key'], trustProxyHops: 0 };
 
-// A supplier that takes a moment to answer, as a real one does.
-function slowAdapter(answer = async () => ({ providerRef: 'r1', confirmation: 'C1', status: 'confirmed' })) {
+function fakeSupplier(answer = async () => ({ providerRef: 'r1', confirmation: 'C1', status: 'confirmed' })) {
   const calls = [];
   return {
     calls, name: 'fake', supports: 'flights', live: false,
-    async book(request) { calls.push(request); await new Promise((resolve) => setTimeout(resolve, 50)); return answer(); }
+    async book(request) { calls.push(request); return answer(); }
   };
 }
 
@@ -39,9 +38,17 @@ async function withServer(adapter, fn, idempotencyStore = new IdempotencyStore()
 }
 
 test('simultaneous requests with one key book once', async () => {
-  const adapter = slowAdapter();
+  // The supplier answers only once both duplicates have been turned away.
+  let answer;
+  const answered = new Promise((resolve) => { answer = resolve; });
+  const adapter = fakeSupplier(() => answered);
   await withServer(adapter, async ({ book, store }) => {
-    const responses = await Promise.all([book('k'), book('k'), book('k')]);
+    let refused = 0;
+    const requests = [book('k'), book('k'), book('k')].map((request) => request.then((res) => {
+      if (res.status === 409 && (refused += 1) === 2) answer({ providerRef: 'r1', confirmation: 'C1', status: 'confirmed' });
+      return res;
+    }));
+    const responses = await Promise.all(requests);
     assert.deepEqual(responses.map((res) => res.status).sort(), [201, 409, 409]);
     assert.equal(responses.find((res) => res.status === 409).headers.get('retry-after'), '2');
     assert.equal(adapter.calls.length, 1);
@@ -53,7 +60,7 @@ test('simultaneous requests with one key book once', async () => {
 });
 
 test('a key is bound to its body, and an unusable key is refused', async () => {
-  const adapter = slowAdapter();
+  const adapter = fakeSupplier();
   await withServer(adapter, async ({ book }) => {
     assert.equal((await book('k')).status, 201);
     assert.equal((await book('k', { contact: { email: 'other@example.com' } })).status, 422);
@@ -64,7 +71,7 @@ test('a key is bound to its body, and an unusable key is refused', async () => {
 });
 
 test('a refused request frees its key, so the corrected one goes through', async () => {
-  await withServer(slowAdapter(), async ({ book }) => {
+  await withServer(fakeSupplier(), async ({ book }) => {
     assert.equal((await book('k', { passengers: [] })).status, 400);
     assert.equal((await book('k')).status, 201);
   });
@@ -72,7 +79,7 @@ test('a refused request frees its key, so the corrected one goes through', async
 
 test('a supplier failure with an unknown outcome is never tried again under the same key', async () => {
   const timeout = Object.assign(new Error('timed out'), { statusCode: 502 });
-  const adapter = slowAdapter(async () => { throw timeout; });
+  const adapter = fakeSupplier(async () => { throw timeout; });
   await withServer(adapter, async ({ book }) => {
     for (const replayed of [null, 'true']) {
       const res = await book('k');
@@ -87,7 +94,7 @@ test('a supplier failure with an unknown outcome is never tried again under the 
 test('a request cut off long ago reports an unknown outcome instead of still running', async () => {
   const idempotencyStore = new IdempotencyStore({ now: () => Date.now() - 600000 });
   idempotencyStore.complete = () => {}; // the process stopped before it could answer
-  await withServer(slowAdapter(), async ({ book }) => {
+  await withServer(fakeSupplier(), async ({ book }) => {
     await book('k');
     const res = await book('k');
     assert.equal(res.status, 409);
@@ -98,7 +105,7 @@ test('a request cut off long ago reports an unknown outcome instead of still run
 test('a booking still succeeds when its answer cannot be stored, and stays blocked from repeating', async () => {
   const idempotencyStore = new IdempotencyStore();
   idempotencyStore.complete = async () => { throw new Error('database down'); };
-  const adapter = slowAdapter();
+  const adapter = fakeSupplier();
   await withServer(adapter, async ({ book }) => {
     assert.equal((await book('k')).status, 201);
     assert.equal((await book('k')).status, 409);
@@ -107,7 +114,7 @@ test('a booking still succeeds when its answer cannot be stored, and stays block
 });
 
 test('a body that is not a JSON object is a 400', async () => {
-  await withServer(slowAdapter(), async ({ book }) => {
+  await withServer(fakeSupplier(), async ({ book }) => {
     assert.equal((await book(null)).status, 201);
   });
   const { readJsonBody } = await import('../src/utils/requestBody.js');

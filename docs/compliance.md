@@ -90,7 +90,8 @@ set of real issues before any keys were deployed:
   service fee cannot be forged from a client-supplied price.
 - **Fail-closed webhooks.** The billing webhook refuses to apply anything unless a webhook secret is
   configured and the signature verifies, closing an unauthenticated tier-downgrade.
-- **Rate limiting.** Signup/login are limited per IP (brute-force / event-loop-DoS guard) and the
+- **Rate limiting.** Signup/login are limited per IP (brute-force / event-loop-DoS guard),
+  wrong passwords are limited per account whatever address they come from, and the
   write/AI routes per principal; both return `429` with `Retry-After`.
 - **No anonymous PII sharing.** Orders (passenger names, contact) require an authenticated caller;
   the shared `anonymous` owner can no longer read another person's booking.

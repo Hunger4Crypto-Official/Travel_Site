@@ -87,3 +87,21 @@ test('production refuses a demo booking and never offers one', async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('sign-in guesses against one account are limited even from many addresses', async () => {
+  // Trusting a proxy hop with no proxy in front is the misconfiguration that
+  // lets a caller choose its own address.
+  const server = await startServer({ TRUST_PROXY_HOPS: '1', LOGIN_FAILURE_LIMIT: '3' });
+  try {
+    const statuses = [];
+    let last;
+    for (let i = 0; i < 5; i += 1) {
+      last = await post(`${server.base}/v1/auth/login`, { ...credentials, password: 'wrong-password' }, { 'x-forwarded-for': `203.0.113.${i}` });
+      statuses.push(last.status);
+    }
+    assert.deepEqual(statuses, [401, 401, 401, 429, 429]);
+    assert.equal(last.headers.get('retry-after'), '60');
+  } finally {
+    await server.stop();
+  }
+});

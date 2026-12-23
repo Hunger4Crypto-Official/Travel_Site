@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AccountStore } from '../../src/accounts/accountStore.js';
+import { KeyedRateLimiter } from '../../src/utils/rateLimit.js';
 import { AccountService, publicUser } from '../../src/accounts/accountService.js';
 
 // Deterministic fake session manager: the token encodes the user id and the
@@ -121,4 +122,31 @@ test('publicUser falls back to the default tier and default loyalty when unknown
   assert.equal(shaped.loyaltyPoints, 0, 'missing loyaltyPoints defaults to 0');
   assert.equal(shaped.subscriptionStatus, null, 'no subscription defaults to null');
   assert.equal(shaped.subscriptionTier, null);
+});
+
+test('wrong passwords are limited per account, including parallel guesses', async () => {
+  const loginLimiter = new KeyedRateLimiter({ capacity: 3, refillPerMinute: 1 });
+  const service = new AccountService({ store: new AccountStore(), sessions: fakeSessions(), loginLimiter });
+  for (const email of ['target@x.com', 'other@x.com']) await service.signup({ email, password: 'correct-horse' });
+  const guess = (email) => service.login({ email, password: 'wrong-password' }).catch((err) => err);
+
+  const parallel = await Promise.all(Array.from({ length: 5 }, () => guess('Target@x.com')));
+  assert.deepEqual(parallel.map((err) => err.statusCode).sort(), [401, 401, 401, 429, 429]);
+  assert.equal((await guess('target@x.com')).retryAfter, 60);
+  assert.equal((await service.login({ email: 'other@x.com', password: 'correct-horse' })).user.email, 'other@x.com', 'other accounts are unaffected');
+
+  // An unregistered address behaves the same, so the limit reveals nothing.
+  const unknown = [];
+  for (let i = 0; i < 4; i += 1) unknown.push((await guess('nobody@x.com')).statusCode);
+  assert.deepEqual(unknown, [401, 401, 401, 429]);
+});
+
+test('a successful sign-in gives the account its attempts back', async () => {
+  const loginLimiter = new KeyedRateLimiter({ capacity: 2, refillPerMinute: 0 });
+  const service = new AccountService({ store: new AccountStore(), sessions: fakeSessions(), loginLimiter });
+  await service.signup({ email: 'a@x.com', password: 'correct-horse' });
+  for (let i = 0; i < 4; i += 1) {
+    await assert.rejects(() => service.login({ email: 'a@x.com', password: 'typo-password' }), (e) => e.statusCode === 401);
+    await service.login({ email: 'a@x.com', password: 'correct-horse' });
+  }
 });

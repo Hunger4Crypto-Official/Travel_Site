@@ -291,6 +291,7 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
     } catch (err) {
       const statusCode = err.statusCode || 500;
       const message = publicMessage(err, statusCode);
+      if (err.retryAfter) res.setHeader('Retry-After', String(err.retryAfter));
       if (statusCode >= 500) logger?.warn('Auth request failed', { requestId: context.requestId, error: err.message });
       return fail(statusCode, message);
     }

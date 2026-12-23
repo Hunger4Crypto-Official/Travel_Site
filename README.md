@@ -194,6 +194,8 @@ money-handling service needs:
   recorded to an append-only log (`AUDIT_LOG_FILE`) that redacts secret-like fields.
 - **Un-spoofable rate-limit identity.** `X-Forwarded-For` is ignored unless `TRUST_PROXY_HOPS` is set
   to the real reverse-proxy depth, so the socket address (which a client cannot forge) is the key.
+- **Two sign-in limits.** One per client address, and one per account (`LOGIN_FAILURE_LIMIT` wrong
+  passwords, then one try per minute) that holds even when guesses come from many addresses.
 - **Fail-fast config.** In production the server refuses to boot without a session/offer secret, with
   a too-short secret, with live Stripe but no webhook secret, or with wildcard CORS plus cookies.
 - **Leader-only sweep.** The background alert sweep runs only on the elected leader

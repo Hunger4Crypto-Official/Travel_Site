@@ -52,7 +52,12 @@ Per-IP rate limits and abuse controls depend on the real client IP.
 - Set `TRUST_PROXY_HOPS` to match exactly how many trusted proxies sit in
   front of the app. Too high lets clients spoof; too low reads the wrong IP.
 - Never expose the app port directly to the public internet; only the trusted
-  proxy should reach it.
+  proxy should reach it. The compose file publishes it on `127.0.0.1` and trusts
+  no proxy by default. When you put a proxy on that host, set
+  `TRUST_PROXY_HOPS=1`, or all visitors share one rate limit.
+- An existing compose deployment that relied on the old default database
+  password must set `POSTGRES_PASSWORD=travel` to keep reading its volume, then
+  change it with `ALTER USER`.
 
 ## 4. Single-instance alert-sweep caveat
 

@@ -77,7 +77,9 @@ if (accountStore) {
     logger.warn('SESSION_SECRET is not set; using an ephemeral secret (sessions reset on restart)');
   }
   const sessions = createSessionManager({ secret: sessionSecret, ttlMs: config.sessionTtlMs });
-  accountService = new AccountService({ store: accountStore, sessions });
+  // One more attempt per minute once an account has used up its wrong guesses.
+  const loginLimiter = new KeyedRateLimiter({ capacity: config.loginFailureLimit, refillPerMinute: 1, maxKeys: 50000 });
+  accountService = new AccountService({ store: accountStore, sessions, loginLimiter });
 }
 
 // Membership billing shares the account store so a subscription change updates

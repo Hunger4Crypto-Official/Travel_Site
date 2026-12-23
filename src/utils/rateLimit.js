@@ -62,4 +62,9 @@ export class KeyedRateLimiter {
   retryAfterSeconds() {
     return Math.max(1, Math.ceil(60 / (this.refillPerMinute || 1)));
   }
+
+  // Give a key its full allowance back.
+  reset(key) {
+    this.buckets.delete(key);
+  }
 }

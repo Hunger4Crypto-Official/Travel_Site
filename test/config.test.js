@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig } from '../src/config/env.js';
+import { createProviders } from '../src/providers/index.js';
 
 test('loadConfig applies safe defaults with an empty environment', () => {
   const config = loadConfig({});
@@ -191,4 +192,29 @@ test('loadConfig rejects invalid integers and treats empty values as defaults', 
   assert.throws(() => loadConfig({ PORT: 'abc' }), /PORT must be a non-negative integer/);
   assert.throws(() => loadConfig({ CACHE_TTL_MS: '-5' }), /CACHE_TTL_MS must be a non-negative integer/);
   assert.equal(loadConfig({ PORT: '' }).port, 3000); // empty string -> fallback
+});
+
+test('sources licensed for non-commercial use are off in production until enabled', () => {
+  const flags = (env) => {
+    const config = loadConfig(env);
+    return [config.openSkyEnabled, config.airplanesLiveEnabled, config.openMeteoEnabled, config.adsbEnabled];
+  };
+  assert.deepEqual(flags({}), [true, true, true, true]);
+  assert.deepEqual(flags({ NODE_ENV: 'production' }), [false, false, false, true]);
+  assert.deepEqual(flags({ NODE_ENV: 'production', OPENSKY_ENABLED: 'true', AIRPLANES_LIVE_ENABLED: 'true', OPEN_METEO_API_KEY: 'k' }), [true, true, true, true]);
+  // An empty value, as docker compose passes for an unset variable, turns nothing on.
+  assert.deepEqual(flags({ NODE_ENV: 'production', OPENSKY_ENABLED: '', AIRPLANES_LIVE_ENABLED: '', OPEN_METEO_API_KEY: '' }), [false, false, false, true]);
+  assert.deepEqual(flags({ OPENSKY_ENABLED: 'false', AIRPLANES_LIVE_ENABLED: 'false' }), [false, false, true, true]);
+
+  // Your own server must replace both hosts, or one would still be the free API.
+  const own = { NODE_ENV: 'production', OPEN_METEO_FORECAST_URL: 'https://w.example/v1/forecast' };
+  assert.equal(loadConfig(own).openMeteoEnabled, false);
+  assert.equal(loadConfig({ ...own, OPEN_METEO_GEOCODING_URL: 'https://g.example/v1/search' }).openMeteoEnabled, true);
+});
+
+test('production registers only the tracking source whose terms allow commercial use', () => {
+  const tracking = (env) => createProviders(loadConfig(env)).filter((provider) => provider.supports('tracking')).map((provider) => provider.name);
+  assert.deepEqual(tracking({}).length, 3);
+  assert.deepEqual(tracking({ NODE_ENV: 'production' }), ['adsb-lol']);
+  assert.deepEqual(tracking({ NODE_ENV: 'production', ADSB_ENABLED: 'false', AIRPLANES_LIVE_ENABLED: 'true' }), []);
 });

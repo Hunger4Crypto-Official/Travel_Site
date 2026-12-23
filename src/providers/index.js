@@ -10,7 +10,8 @@ import { BookingComProvider } from './bookingComProvider.js';
 import { CarRentalProvider } from './carRentalProvider.js';
 
 // Builds the active provider set from configuration. No-key real providers and
-// the demo provider are on by default; key-based providers are registered only
+// the demo provider are on by default (in production, only those whose terms
+// allow commercial use, see config/env.js); key-based providers are registered only
 // when their credentials are present, so unconfigured providers never run.
 export function createProviders(config = {}) {
   const providers = [];
@@ -46,6 +47,9 @@ export function createProviders(config = {}) {
 
   if (config.adsbEnabled !== false) {
     providers.push(new AdsbProvider({ name: 'adsb-lol', baseUrl: 'https://api.adsb.lol', affiliateId, timeoutMs }));
+  }
+
+  if (config.adsbEnabled !== false && config.airplanesLiveEnabled !== false) {
     providers.push(new AdsbProvider({ name: 'airplanes-live', baseUrl: 'https://api.airplanes.live', affiliateId, timeoutMs }));
   }
 

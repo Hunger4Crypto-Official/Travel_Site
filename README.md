@@ -8,7 +8,7 @@ THE Travel Club is a travel aggregation engine that connects flight, hotel, car,
 
 - Exposes HTTP endpoints for flights, hotels, cars, airport info, and flight tracking.
 - Returns **real airport information** for IATA/ICAO codes from a bundled public dataset (no API key, no network).
-- Returns **real live flight positions** from the OpenSky Network public REST API (no API key required).
+- Returns **real live flight positions** from the OpenSky Network public REST API (no API key required). It is for non-commercial use, so production uses adsb.lol alone unless you enable OpenSky.
 - Falls back to a demo provider for flights, hotels, and cars until those paid provider APIs are connected.
 - Aggregates matching providers for a requested travel vertical.
 - Validates required search parameters before touching provider quota.
@@ -157,10 +157,10 @@ then returns `404`). The curated *awesome-scrape-free-apis* list was evaluated f
 out to be entirely RapidAPI-hosted and key-required, so Nager.Date was used instead as a genuinely
 no-key source alongside the existing keyless Frankfurter currency converter.
 
-## In-trip Concierge (keyless, offline-friendly)
+## In-trip Concierge (offline-friendly)
 
-`GET /v1/concierge?city=Lisbon&category=see` composes one briefing for a destination from free,
-keyless community sources, and the PWA ships a dedicated mobile-first **Concierge** tab for it:
+`GET /v1/concierge?city=Lisbon&category=see` composes one briefing for a destination from
+community sources, and the PWA ships a dedicated mobile-first **Concierge** tab for it:
 
 - **Weather** for the next days (Open-Meteo, which also provides the geocoding).
 - **Nearby places** by category: see, eat, cafe, drink, park (OpenStreetMap via Overpass, with
@@ -177,6 +177,11 @@ shares the sources' free allowances. The service worker keeps the last briefing 
 traveler roaming without data needs it. Everything here is **enrichment only**, behind the same wall
 as the assistant: never pricing, ranking, booking, money, or compliance. Disable with
 `CONCIERGE_ENABLED=false`.
+
+Open-Meteo is free for non-commercial use only, so with `NODE_ENV=production` the concierge stays off
+(the endpoint returns `404` and the app hides the tab) until `OPEN_METEO_API_KEY` holds a paid key, or
+`OPEN_METEO_FORECAST_URL` and `OPEN_METEO_GEOCODING_URL` point at your own Open-Meteo server. The
+terms of every source are listed in [docs/compliance.md](docs/compliance.md#9-terms-of-the-free-data-sources).
 
 ## Production hardening
 
@@ -494,8 +499,8 @@ enforces per-provider timeouts and a response-size ceiling.
 |---|---|---|---|
 | Demo (`the-travel-club-demo`) | flights, hotels, cars | none | Placeholder data for verticals awaiting paid contracts. |
 | IATA/ICAO reference | airports | none | Bundled dataset (`src/providers/data/airports.js`), fully offline. |
-| OpenSky Network | tracking | none (optional login) | Live flight positions. `OPENSKY_USERNAME`/`OPENSKY_PASSWORD` raise rate limits. |
-| ADS-B (adsb.lol, airplanes.live) | tracking | none | Community ADS-B fallbacks alongside OpenSky. |
+| OpenSky Network | tracking | none (optional login) | Live flight positions. `OPENSKY_USERNAME`/`OPENSKY_PASSWORD` raise rate limits. Non-commercial: off in production by default. |
+| ADS-B (adsb.lol, airplanes.live) | tracking | none | Community ADS-B fallbacks alongside OpenSky. airplanes.live is non-commercial: off in production by default. |
 | Sky-Scrapper (RapidAPI) | flights | `SKYSCRAPPER_RAPIDAPI_KEY` or `RAPIDAPI_KEY` | **Live** Skyscanner prices (all-in totals). Resolves the airport codes to Skyscanner ids automatically. |
 | Booking.com (RapidAPI) | hotels | `BOOKINGCOM_RAPIDAPI_KEY` or `RAPIDAPI_KEY` | Live availability; all-in total = gross + excluded charges. Free-text `city`. |
 | Booking.com cars (RapidAPI) | cars | `CARRENTAL_RAPIDAPI_KEY` or `RAPIDAPI_KEY` | Live car-rental "from" rates (marked `estimated`); resolves the city to pickup coordinates. |
@@ -524,7 +529,7 @@ timeout), reports it as `error`, and still returns offers from the providers tha
 ### Toggles & currency
 
 - Disable providers with `DEMO_PROVIDER_ENABLED=false`, `AIRPORT_PROVIDER_ENABLED=false`,
-  `OPENSKY_ENABLED=false`, `ADSB_ENABLED=false`.
+  `OPENSKY_ENABLED=false`, `ADSB_ENABLED=false` (both ADS-B sources), `AIRPLANES_LIVE_ENABLED=false`.
 - Set `CURRENCY_CONVERSION_ENABLED=true` and `BASE_CURRENCY=USD` to normalize every offer's price
   into one currency (via the free, no-key Frankfurter API) before ranking, so cross-provider price
   comparison is apples-to-apples.

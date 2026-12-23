@@ -429,7 +429,7 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
       }
     }
 
-    // In-trip concierge briefing (free, keyless sources). Enrichment only: it
+    // In-trip concierge briefing (community sources). Enrichment only: it
     // composes weather, nearby places, a destination guide, and public holidays
     // and is never wired to pricing, ranking, booking, money, or compliance.
     if (pathname === '/v1/concierge') {

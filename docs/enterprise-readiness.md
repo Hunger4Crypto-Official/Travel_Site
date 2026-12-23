@@ -1,6 +1,7 @@
 # Enterprise readiness guide
 
-THE Travel Club ships with real no-key providers (airport reference data, OpenSky/ADS-B tracking),
+THE Travel Club ships with real no-key providers (airport reference data; OpenSky and ADS-B tracking,
+of which production uses adsb.lol only unless you hold permission for the others),
 key-gated real providers (Sky-Scrapper flights, Booking.com + Hotelbeds hotels, AeroDataBox,
 Travelpayouts), and the
 controls expected before production traffic: per-client rate limiting, provider circuit breakers and

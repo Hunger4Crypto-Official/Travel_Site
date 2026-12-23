@@ -469,3 +469,25 @@ test('describeWeatherCode falls back to unknown for anything else', () => {
   assert.equal(describeWeatherCode('clear'), 'unknown');
   assert.equal(describeWeatherCode(Number.NaN), 'unknown');
 });
+
+test('a paid key uses the customer hosts, and custom URLs replace either', async () => {
+  const urls = [];
+  const fetchJson = async (url) => {
+    urls.push(new URL(url));
+    return url.includes('/search') ? { results: [] } : { daily: { time: [] } };
+  };
+  const ask = async (options) => {
+    urls.length = 0;
+    const weather = createWeather({ fetchJson, enabled: true, ...options });
+    await weather.geocode('Vienna');
+    await weather.forecast(48.2, 16.4);
+    return urls.map((url) => [url.host, url.searchParams.get('apikey')]);
+  };
+
+  assert.deepEqual(await ask({}), [['geocoding-api.open-meteo.com', null], ['api.open-meteo.com', null]]);
+  assert.deepEqual(await ask({ apiKey: 'k&1' }), [['customer-geocoding-api.open-meteo.com', 'k&1'], ['customer-api.open-meteo.com', 'k&1']]);
+  assert.deepEqual(
+    await ask({ geocodingUrl: 'https://g.example/v1/search', forecastUrl: 'https://w.example/v1/forecast' }),
+    [['g.example', null], ['w.example', null]]
+  );
+});

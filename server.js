@@ -137,8 +137,19 @@ const holidays = createPublicHolidays({ fetchJson, enabled: config.holidaysEnabl
 
 // In-trip concierge: weather (Open-Meteo), nearby places (OpenStreetMap
 // Overpass), and destination guides (Wikivoyage), composed with the public
-// holidays above. All keyless and enrichment only; never pricing or booking.
-const weather = createWeather({ fetchJson, enabled: config.conciergeEnabled, timeoutMs: config.providerTimeoutMs });
+// holidays above. Enrichment only; never pricing or booking. Without weather,
+// which also looks up the destination, the whole concierge is off.
+const weather = createWeather({
+  fetchJson,
+  enabled: config.conciergeEnabled && config.openMeteoEnabled,
+  timeoutMs: config.providerTimeoutMs,
+  apiKey: config.openMeteoApiKey,
+  geocodingUrl: config.openMeteoGeocodingUrl,
+  forecastUrl: config.openMeteoForecastUrl
+});
+if (config.conciergeEnabled && !config.openMeteoEnabled) {
+  logger.warn('The concierge is off: Open-Meteo needs a commercial plan in production. Set OPEN_METEO_API_KEY; see docs/compliance.md');
+}
 const places = createPlaces({ fetchJson, enabled: config.conciergeEnabled, timeoutMs: config.providerTimeoutMs });
 const guides = createGuides({ fetchJson, enabled: config.conciergeEnabled, timeoutMs: config.providerTimeoutMs });
 const concierge = createConcierge({ weather, places, guides, holidays });

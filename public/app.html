@@ -165,6 +165,8 @@ async function api(path, opts){
 async function boot(){
   try{ state.me=await api('/v1/me'); }catch(e){ state.me=null; }
   try{ state.assistant=await api('/v1/assistant'); }catch(e){ state.assistant={enabled:false}; }
+  // No city is sent, so this only asks whether the concierge is on (400) or off (404).
+  api('/v1/concierge').catch(e=>{ if(e.status===404) document.getElementById('tab-concierge').style.display='none'; });
   if('serviceWorker' in navigator){ navigator.serviceWorker.register('/sw.js').catch(()=>{}); }
   go(state.view);
 }

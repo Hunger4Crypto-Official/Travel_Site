@@ -94,3 +94,15 @@ test('a briefing lists the holidays still ahead, also when it was saved weeks ag
   app.renderBriefing(stale, briefing(['2026-12-01']), true);
   assert.doesNotMatch(stale.text, /public holidays/);
 });
+
+test('the concierge tab is hidden only when the server says the concierge is off', async () => {
+  const tab = async (status) => {
+    const { app, run } = loadApp({ fetch: async (path) => jsonResponse(path === '/v1/concierge' ? status : 404, { error: { message: 'x' } }) });
+    await app.boot();
+    await new Promise((resolve) => setImmediate(resolve));
+    return run("document.getElementById('tab-concierge').style.display");
+  };
+  assert.equal(await tab(404), 'none');
+  assert.equal(await tab(400), undefined);
+  assert.equal(await tab(401), undefined);
+});

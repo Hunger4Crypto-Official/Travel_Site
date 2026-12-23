@@ -43,6 +43,10 @@ services:
       DUFFEL_TOKEN: ${DUFFEL_TOKEN}
       HOTELBEDS_API_KEY: ${HOTELBEDS_API_KEY}
       HOTELBEDS_SECRET: ${HOTELBEDS_SECRET}
+      # Paid weather plan; the concierge is off in production without it.
+      OPEN_METEO_API_KEY: ${OPEN_METEO_API_KEY:-}
+      # Contact address sent to outside data sources.
+      OUTBOUND_USER_AGENT: ${OUTBOUND_USER_AGENT:-}
       # CORS and trusted-proxy configuration.
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
       TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}

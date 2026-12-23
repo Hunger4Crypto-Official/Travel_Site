@@ -3,10 +3,11 @@
 //   API:      Open-Meteo (geocoding + daily forecast)
 //   Base URLs: https://geocoding-api.open-meteo.com/v1/search
 //              https://api.open-meteo.com/v1/forecast
-//   Access:   FREE and KEYLESS (no registration, no API key, no auth header).
+//   Access:   keyless for NON-COMMERCIAL use. A commercial site needs a paid key,
+//             which works on the customer- hosts, or its own Open-Meteo server.
+//             config/env.js keeps this source off in production without one.
 //
-// Open-Meteo (https://open-meteo.com) is a well-known, honestly free and
-// keyless weather API. It complements the existing keyless enrichers (the
+// Open-Meteo (https://open-meteo.com) complements the existing keyless enrichers (the
 // Frankfurter currency converter in src/utils/currency.js and the Nager.Date
 // holidays enricher in src/enrichment/publicHolidays.js) without duplicating
 // either of them.
@@ -31,6 +32,8 @@ import { MemoryCache } from '../utils/cache.js';
 
 const GEOCODE_BASE_URL = 'https://geocoding-api.open-meteo.com/v1/search';
 const FORECAST_BASE_URL = 'https://api.open-meteo.com/v1/forecast';
+const PAID_GEOCODE_BASE_URL = 'https://customer-geocoding-api.open-meteo.com/v1/search';
+const PAID_FORECAST_BASE_URL = 'https://customer-api.open-meteo.com/v1/forecast';
 const SOURCE_LABEL = 'Open-Meteo (enrichment only)';
 const CACHE_MAX_ENTRIES = 1000;
 const GEOCODE_TTL_MS = 7 * 86400000; // cities do not move
@@ -147,8 +150,14 @@ export function createWeather({
   enabled = false,
   timeoutMs = 5000,
   now = () => Date.now(),
-  cache = new MemoryCache({ maxEntries: CACHE_MAX_ENTRIES, now })
+  cache = new MemoryCache({ maxEntries: CACHE_MAX_ENTRIES, now }),
+  apiKey = null,
+  geocodingUrl = null,
+  forecastUrl = null
 } = {}) {
+  const geocodeBase = geocodingUrl || (apiKey ? PAID_GEOCODE_BASE_URL : GEOCODE_BASE_URL);
+  const forecastBase = forecastUrl || (apiKey ? PAID_FORECAST_BASE_URL : FORECAST_BASE_URL);
+  const keyParam = apiKey ? `&apikey=${encodeURIComponent(apiKey)}` : '';
   const client = typeof fetchJson === 'function' ? fetchJson : null;
   const active = enabled === true && client !== null;
 
@@ -167,7 +176,7 @@ export function createWeather({
     let payload;
     try {
       payload = await client(
-        `${GEOCODE_BASE_URL}?name=${encodeURIComponent(query)}&count=1&language=en&format=json`,
+        `${geocodeBase}?name=${encodeURIComponent(query)}&count=1&language=en&format=json${keyParam}`,
         { timeoutMs, headers: { accept: 'application/json' } }
       );
     } catch (err) {
@@ -219,7 +228,7 @@ export function createWeather({
     let payload;
     try {
       payload = await client(
-        `${FORECAST_BASE_URL}?latitude=${lat}&longitude=${lon}&daily=${DAILY_FIELDS}&timezone=auto&forecast_days=${forecastDays}`,
+        `${forecastBase}?latitude=${lat}&longitude=${lon}&daily=${DAILY_FIELDS}&timezone=auto&forecast_days=${forecastDays}${keyParam}`,
         { timeoutMs, headers: { accept: 'application/json' } }
       );
     } catch (err) {

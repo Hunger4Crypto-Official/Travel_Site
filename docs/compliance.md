@@ -152,3 +152,20 @@ A subsequent production-readiness pass then hardened the operational surface:
 When a data source fails we say so (`providers[].status` with a coarse error category and an
 explicit message) instead of pretending there were no results. The published, machine-readable
 commitments live at `GET /v1/trust`.
+
+## 9. Terms of the free data sources
+
+A club that sells memberships is a commercial user. Sources that are free only for non-commercial
+use are therefore off when `NODE_ENV=production`, and turning one on states that you hold a license
+or written permission. Terms change: read them again before launch. Last reviewed 2026-12-23.
+
+| Source | Used for | Terms | In production |
+|---|---|---|---|
+| Open-Meteo | concierge weather and destination lookup | Free API is [non-commercial](https://open-meteo.com/en/terms), and sites with subscriptions count as commercial. Data is CC BY 4.0. | Off, and the concierge with it, until `OPEN_METEO_API_KEY` is set (a paid plan) or both `OPEN_METEO_*_URL` settings point at your own server. |
+| OpenSky Network | flight tracking | [Research and non-commercial](https://openskynetwork.github.io/opensky-api/); commercial use by arrangement. | Off until `OPENSKY_ENABLED=true`. |
+| airplanes.live | flight tracking | Reported as non-commercial by third parties; its own page could not be read for this review. | Off until `AIRPLANES_LIVE_ENABLED=true`. |
+| adsb.lol | flight tracking | Data reported as ODbL, which allows commercial use with attribution. The service asks production users to get in touch. | On. Credit adsb.lol wherever a position is shown. |
+| OpenStreetMap (Overpass) | nearby places | ODbL, attribution shown. The public server is [meant for light use](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html), about 10,000 requests a day; run your own beyond that. | On, cached and rate limited. |
+| Wikivoyage | destination guides | CC BY-SA 4.0, attribution and link shown. Requests must name a contact (`OUTBOUND_USER_AGENT`). | On, cached and rate limited. |
+| Frankfurter | currency conversion | Open source, European Central Bank rates, no key. | Off until `CURRENCY_CONVERSION_ENABLED=true`. |
+| Nager.Date | public holidays | Open source, no key, no stated limit. | On, cached and rate limited. |

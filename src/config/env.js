@@ -30,6 +30,10 @@ export function loadConfig(env = process.env) {
   const values = Object.fromEntries(integerSettings.map(([key, fallback]) => [key, readInteger(env, key, fallback)]));
   const apiKeys = splitList(env.API_KEYS);
   const nodeEnv = env.NODE_ENV || 'development';
+  // Sources that are free for non-commercial use only. A club that sells
+  // memberships is commercial, so production leaves them off until the operator
+  // turns them on, which says that a license or written permission exists.
+  const nonCommercialDefault = nodeEnv !== 'production';
   return {
     nodeEnv,
     port: values.PORT,
@@ -51,10 +55,11 @@ export function loadConfig(env = process.env) {
     demoProviderEnabled: env.DEMO_PROVIDER_ENABLED !== 'false',
     demoAffiliateId: env.DEMO_AFFILIATE_ID || null,
     airportProviderEnabled: env.AIRPORT_PROVIDER_ENABLED !== 'false',
-    openSkyEnabled: env.OPENSKY_ENABLED !== 'false',
+    openSkyEnabled: readFlag(env, 'OPENSKY_ENABLED', nonCommercialDefault),
     openSkyUsername: env.OPENSKY_USERNAME || null,
     openSkyPassword: env.OPENSKY_PASSWORD || null,
     adsbEnabled: env.ADSB_ENABLED !== 'false',
+    airplanesLiveEnabled: readFlag(env, 'AIRPLANES_LIVE_ENABLED', nonCommercialDefault),
 
     // Key-based providers (registered only when configured)
     hotelbedsApiKey: env.HOTELBEDS_API_KEY || null,
@@ -148,7 +153,14 @@ export function loadConfig(env = process.env) {
 
     // In-trip concierge (weather, nearby places, destination guides). Keyless
     // sources, enrichment only: never pricing, ranking, booking, or compliance.
-    conciergeEnabled: env.CONCIERGE_ENABLED !== 'false'
+    conciergeEnabled: env.CONCIERGE_ENABLED !== 'false',
+    // Open-Meteo provides the concierge's weather and its destination lookup.
+    // Production needs a paid key, or both URLs pointing at your own server.
+    openMeteoEnabled: nonCommercialDefault || Boolean(env.OPEN_METEO_API_KEY)
+      || Boolean(env.OPEN_METEO_FORECAST_URL && env.OPEN_METEO_GEOCODING_URL),
+    openMeteoApiKey: env.OPEN_METEO_API_KEY || null,
+    openMeteoForecastUrl: env.OPEN_METEO_FORECAST_URL || null,
+    openMeteoGeocodingUrl: env.OPEN_METEO_GEOCODING_URL || null
   };
 }
 
@@ -160,6 +172,11 @@ function readInteger(env, key, fallback) {
     throw new Error(`${key} must be a non-negative integer`);
   }
   return value;
+}
+
+// An on/off setting: unset means the fallback, and only the opposite word flips it.
+function readFlag(env, key, fallback) {
+  return fallback ? env[key] !== 'false' : env[key] === 'true';
 }
 
 function splitList(value, fallback = []) {

@@ -290,7 +290,7 @@ paths:
     get:
       summary: In-trip briefing for a destination (weather, nearby places, guide, holidays).
       description: >-
-        Composes free, keyless sources (Open-Meteo, OpenStreetMap Overpass,
+        Composes community sources (Open-Meteo, OpenStreetMap Overpass,
         Wikivoyage, Nager.Date) into one briefing. Enrichment only: never wired
         to pricing, ranking, booking, money, or compliance. Each section carries
         its own status (ok, empty, unavailable, disabled) so one failed source

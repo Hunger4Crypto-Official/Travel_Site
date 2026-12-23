@@ -359,6 +359,7 @@ function wxIcon(desc){
   return '🌡️';
 }
 function weekday(iso){ try{ return new Date(iso+'T12:00:00Z').toLocaleDateString(undefined,{weekday:'short'}); }catch(e){ return iso; } }
+function dateAt(timezone){ try{ return new Intl.DateTimeFormat('sv-SE',{timeZone:timezone||'UTC'}).format(new Date()); }catch(e){ return isoAhead(0); } }
 function conciergeCache(){ try{ const raw=localStorage.getItem('tc.concierge.last'); return raw?JSON.parse(raw):null; }catch(e){ return null; } }
 function renderConcierge(v){
   v.appendChild(el('<h2 class="view-title">Trip concierge</h2>'));
@@ -422,11 +423,14 @@ function renderBriefing(box, d, fromCache){
     box.appendChild(el('<div class="card"><div class="sub" style="margin:0">Weather is unavailable right now. We say so instead of guessing.</div></div>'));
   }
 
-  if(s.holidays && s.holidays.status==='ok' && s.holidays.data && s.holidays.data.holidays && s.holidays.data.holidays.length){
+  // A saved briefing can be weeks old, so drop the dates that have passed there.
+  const today=dateAt(dest.timezone);
+  const holidays=((s.holidays && s.holidays.status==='ok' && s.holidays.data && s.holidays.data.holidays)||[]).filter(h=>h.date>=today);
+  if(holidays.length){
     const card=el('<div class="card"></div>');
-    card.appendChild(el('<div style="font-weight:700;margin-bottom:6px">Public holidays this year</div>'));
+    card.appendChild(el('<div style="font-weight:700;margin-bottom:6px">Upcoming public holidays</div>'));
     card.appendChild(el('<div class="sub" style="margin:0 0 8px;font-size:11px">Shops and museums may close or get busy on these days.</div>'));
-    s.holidays.data.holidays.slice(0,6).forEach(h=>{
+    holidays.slice(0,6).forEach(h=>{
       card.appendChild(el('<div class="kv"><span>'+esc(h.localName||h.name)+'</span><span style="color:var(--muted)">'+esc(h.date)+'</span></div>'));
     });
     box.appendChild(card);

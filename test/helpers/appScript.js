@@ -32,6 +32,12 @@ class FakeNode {
   }
 }
 
+// Fixes the clock the app sees.
+export function freezeClock(run, isoTime) {
+  run(`{ const Real = Date, at = Real.parse('${isoTime}');
+    globalThis.Date = class extends Real { constructor(...args) { super(...(args.length ? args : [at])); } static now() { return at; } }; }`);
+}
+
 // `fields` holds the values document.getElementById(id).value should report;
 // `fetch` receives every request the app makes.
 export function loadApp({ fetch, fields = {} }) {

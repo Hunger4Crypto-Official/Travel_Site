@@ -5,7 +5,7 @@
 //   weather  - geocoding plus a short forecast
 //   places   - nearby points of interest
 //   guide    - a destination guide teaser
-//   holidays - public holidays for the destination country
+//   holidays - the next public holidays in the destination country
 //
 // Every source module arrives ALREADY CONSTRUCTED via the factory options and
 // this module never imports any of them. Weather is the backbone because it
@@ -28,6 +28,11 @@
 const NOT_FOUND_MESSAGE = 'No destination matched that name. Try a nearby major city.';
 const NO_COUNTRY_MESSAGE = 'No country code is known for this destination.';
 const SOURCE_DOWN_MESSAGE = 'This source is unavailable right now.';
+
+// Enough that a briefing saved for offline use still has some left weeks later.
+const MAX_HOLIDAYS = 12;
+// With fewer than this left in the year, next year's are fetched as well.
+const MIN_HOLIDAYS = 6;
 
 const WEATHER_ATTRIBUTION = 'Weather by Open-Meteo.com';
 const PLACES_ATTRIBUTION_FALLBACK = 'Map data (c) OpenStreetMap contributors (ODbL 1.0)';
@@ -61,6 +66,34 @@ function sectionFromOutcome(outcome) {
   return { status: 'unavailable', data: null, message };
 }
 
+// The calendar date at the destination, as YYYY-MM-DD.
+function dateAt(ms, timezone) {
+  try {
+    return new Intl.DateTimeFormat('sv-SE', { timeZone: timezone || 'UTC' }).format(ms);
+  } catch {
+    return new Date(ms).toISOString().slice(0, 10); // a zone this runtime does not know
+  }
+}
+
+// The next public holidays from `today` on, across the turn of the year. Null
+// when there is none to show.
+async function upcomingHolidays(holidays, countryCode, today) {
+  const year = Number(today.slice(0, 4));
+  const current = await holidays.holidays(countryCode, year);
+  if (!current) return null;
+  let upcoming = current.holidays.filter((holiday) => holiday.date >= today);
+  if (upcoming.length < MIN_HOLIDAYS) {
+    // Next year may not be published yet. That must not hide what is left of
+    // this one.
+    const next = await holidays.holidays(countryCode, year + 1).catch(() => null);
+    if (next) upcoming = [...upcoming, ...next.holidays];
+  }
+  if (upcoming.length === 0) return null;
+  upcoming.sort((a, b) => a.date.localeCompare(b.date));
+  upcoming = upcoming.slice(0, MAX_HOLIDAYS);
+  return { ...current, from: today, count: upcoming.length, holidays: upcoming };
+}
+
 // Factory. The four source modules are injected so tests never touch the
 // network; each must honor the contracts documented in its own module.
 export function createConcierge({
@@ -83,8 +116,6 @@ export function createConcierge({
     if (geo === null) {
       throw notFound(NOT_FOUND_MESSAGE);
     }
-
-    const year = new Date(now()).getUTCFullYear();
 
     const sections = {
       weather: null,
@@ -109,7 +140,7 @@ export function createConcierge({
     }
     if (holidays && holidays.enabled === true) {
       if (typeof geo.countryCode === 'string' && geo.countryCode.length > 0) {
-        attempts.push({ key: 'holidays', promise: holidays.holidays(geo.countryCode, year) });
+        attempts.push({ key: 'holidays', promise: upcomingHolidays(holidays, geo.countryCode, dateAt(now(), geo.timezone)) });
       } else {
         // The module is willing but the geocoder gave us no country to ask
         // about, so the section is unavailable rather than disabled.

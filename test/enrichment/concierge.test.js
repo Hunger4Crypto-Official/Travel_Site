@@ -74,7 +74,7 @@ function fakeHolidays({ enabled = true, result = null } = {}) {
     calls,
     async holidays(countryCode, year) {
       calls.push({ countryCode, year });
-      return resolveResult(result);
+      return typeof result === 'function' ? result(countryCode, year) : result;
     }
   };
 }
@@ -122,12 +122,12 @@ test('full briefing: all four sections ok, upstream attribution used verbatim', 
   const forecastData = { source: 'open-meteo', latitude: 48.21, longitude: 16.37, timezone: 'Europe/Vienna', days: [], fetchedAt: 'x' };
   const placesData = { source: 'overpass', attribution: 'Custom places credit', category: 'eat', radiusM: 2000, count: 1, places: [{}], fetchedAt: 'x' };
   const guideData = { source: 'wikivoyage', attribution: 'Custom guide credit', title: 'Vienna', summary: 'Waltz on.', url: 'https://example.test', fetchedAt: 'x' };
-  const holidaysData = { source: 'nager', countryCode: 'AT', year: 2026, count: 1, holidays: [{}], fetchedAt: 'x' };
+  const holidaysData = { source: 'nager', countryCode: 'AT', year: 2026, holidays: [{ date: '2026-10-26', name: 'National Day' }], fetchedAt: 'x' };
 
   const weather = fakeWeather({ forecastResult: forecastData });
   const places = fakePlaces({ result: placesData });
   const guides = fakeGuides({ result: guideData });
-  const holidays = fakeHolidays({ result: holidaysData });
+  const holidays = fakeHolidays({ result: (_country, year) => (year === 2026 ? holidaysData : null) });
   const concierge = createConcierge({ weather, places, guides, holidays, now: () => FIXED_NOW });
   assert.equal(concierge.enabled, true);
 
@@ -147,7 +147,7 @@ test('full briefing: all four sections ok, upstream attribution used verbatim', 
   assert.deepEqual(briefing.sections.weather, { status: 'ok', data: forecastData });
   assert.deepEqual(briefing.sections.places, { status: 'ok', data: placesData });
   assert.deepEqual(briefing.sections.guide, { status: 'ok', data: guideData });
-  assert.deepEqual(briefing.sections.holidays, { status: 'ok', data: holidaysData });
+  assert.deepEqual(briefing.sections.holidays, { status: 'ok', data: { ...holidaysData, from: '2026-07-04', count: 1 } });
 
   // Attribution honors upstream strings and keeps the fixed order.
   assert.deepEqual(briefing.attribution, [
@@ -171,7 +171,7 @@ test('attribution falls back to standard credits when sources omit theirs', asyn
   const weather = fakeWeather({ forecastResult: { days: [] } });
   const places = fakePlaces({ result: { count: 0, places: [] } }); // no attribution field
   const guides = fakeGuides({ result: { title: 'Vienna', attribution: 42 } }); // non-string
-  const holidays = fakeHolidays({ result: { count: 0, holidays: [] } });
+  const holidays = fakeHolidays({ result: { holidays: [{ date: '2026-12-25' }] } });
   const concierge = createConcierge({ weather, places, guides, holidays, now: () => FIXED_NOW });
 
   const briefing = await concierge.lookup('Vienna');
@@ -328,12 +328,13 @@ test('enabled holidays with an empty countryCode string: unavailable, module nev
 test('the holidays year comes from the injected clock, not the wall clock', async () => {
   const future = Date.UTC(2031, 11, 31, 23, 59, 59);
   const weather = fakeWeather();
-  const holidays = fakeHolidays({ result: { count: 0 } });
+  const holidays = fakeHolidays({ result: { holidays: [] } });
   const concierge = createConcierge({ weather, holidays, now: () => future });
 
   const briefing = await concierge.lookup('Vienna');
 
-  assert.deepEqual(holidays.calls[0], { countryCode: 'AT', year: 2031 });
+  // One second to midnight UTC is already New Year's Day in Vienna.
+  assert.deepEqual(holidays.calls[0], { countryCode: 'AT', year: 2032 });
   assert.equal(briefing.fetchedAt, new Date(future).toISOString());
 });
 
@@ -343,4 +344,44 @@ test('uses the default clock for fetchedAt when now is not injected', async () =
   const briefing = await concierge.lookup('Vienna');
   const stamp = Date.parse(briefing.fetchedAt);
   assert.ok(stamp >= before && stamp <= Date.now());
+});
+
+// Dates as the holidays module returns them, for whichever year is asked for.
+const portugal = (year) => ['01-01', '04-03', '04-05', '04-25', '05-01', '06-04', '06-10', '08-15', '10-05', '11-01', '12-01', '12-08', '12-25']
+  .map((day) => ({ date: `${year}-${day}`, name: day }));
+
+async function holidaysOn(isoTime, { timezone = 'Europe/Lisbon', result = (_country, year) => ({ year, holidays: portugal(year) }) } = {}) {
+  const holidays = fakeHolidays({ result });
+  const weather = fakeWeather({ geocodeResult: sampleGeo({ countryCode: 'PT', timezone }) });
+  const concierge = createConcierge({ weather, holidays, now: () => Date.parse(isoTime) });
+  const { sections } = await concierge.lookup('Lisbon');
+  return { section: sections.holidays, dates: (sections.holidays.data?.holidays || []).map((holiday) => holiday.date), years: holidays.calls.map((call) => call.year) };
+}
+
+test('in December the next holidays are Christmas and then next year, never past ones', async () => {
+  const { dates, years, section } = await holidaysOn('2026-12-23T10:00:00Z');
+  assert.deepEqual(dates.slice(0, 3), ['2026-12-25', '2027-01-01', '2027-04-03']);
+  assert.deepEqual(years, [2026, 2027]);
+  assert.equal(section.data.from, '2026-12-23');
+});
+
+test('in January only that year is needed, and a holiday counts on the day itself', async () => {
+  const { dates, years } = await holidaysOn('2027-01-01T10:00:00Z');
+  assert.equal(dates[0], '2027-01-01');
+  assert.deepEqual(years, [2027]);
+});
+
+test('today is the date at the destination, not in UTC', async () => {
+  // Already New Year's Day in Auckland, still December 31 in UTC and Honolulu.
+  assert.equal((await holidaysOn('2026-12-31T20:00:00Z', { timezone: 'Pacific/Auckland' })).section.data.from, '2027-01-01');
+  assert.equal((await holidaysOn('2027-01-01T05:00:00Z', { timezone: 'Pacific/Honolulu' })).section.data.from, '2026-12-31');
+  assert.equal((await holidaysOn('2026-12-31T20:00:00Z', { timezone: 'Not/AZone' })).section.data.from, '2026-12-31');
+  assert.equal((await holidaysOn('2026-12-31T20:00:00Z', { timezone: null })).section.data.from, '2026-12-31');
+});
+
+test('a next year that is not published yet does not hide what is left of this one', async () => {
+  const result = (_country, year) => { if (year === 2027) throw new Error('404'); return { year, holidays: portugal(year) }; };
+  assert.deepEqual((await holidaysOn('2026-12-23T10:00:00Z', { result })).dates, ['2026-12-25']);
+  // Nothing ahead at all is an empty section, not an empty card.
+  assert.deepEqual((await holidaysOn('2026-12-26T10:00:00Z', { result })).section, { status: 'empty', data: null });
 });

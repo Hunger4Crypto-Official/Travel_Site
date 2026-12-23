@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { jsonResponse, loadApp } from './helpers/appScript.js';
+import { freezeClock, jsonResponse, loadApp } from './helpers/appScript.js';
 
 const DEMO = 'DEMO, not a real booking';
 const order = (over = {}) => ({ id: 'o1', type: 'flights', status: 'confirmed', provider: 'duffel', confirmation: 'ABC123', offer: { title: 'LAX to JFK' }, price: { currency: 'USD' }, total: 306, live: false, ...over });
@@ -74,4 +74,23 @@ test('subscribing keeps its key until the outcome is known', async () => {
   assert.equal(keys[1], keys[0]);
   assert.equal(keys[2], keys[0]);
   assert.notEqual(keys[3], keys[0], 'a definite refusal ends the attempt');
+});
+
+test('a briefing lists the holidays still ahead, also when it was saved weeks ago', () => {
+  const { app, node, run } = loadApp({ fetch: quiet });
+  freezeClock(run, '2026-12-23T10:00:00Z');
+  const briefing = (dates) => ({
+    destination: { name: 'Lisbon', timezone: 'Europe/Lisbon' },
+    sections: { holidays: { status: 'ok', data: { holidays: dates.map((date) => ({ date, name: `Day ${date}` })) } } }
+  });
+
+  const box = node();
+  app.renderBriefing(box, briefing(['2026-12-01', '2026-12-08', '2026-12-25', '2027-01-01', '2027-04-03', '2027-04-05', '2027-04-25', '2027-05-01', '2027-06-04']), true);
+  assert.match(box.text, /Upcoming public holidays/);
+  assert.match(box.text, /2026-12-25.*2027-01-01.*2027-05-01/);
+  assert.doesNotMatch(box.text, /2026-12-0|2027-06-04/);
+
+  const stale = node();
+  app.renderBriefing(stale, briefing(['2026-12-01']), true);
+  assert.doesNotMatch(stale.text, /public holidays/);
 });

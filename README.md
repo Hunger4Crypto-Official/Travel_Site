@@ -166,7 +166,7 @@ keyless community sources, and the PWA ships a dedicated mobile-first **Concierg
 - **Nearby places** by category: see, eat, cafe, drink, park (OpenStreetMap via Overpass, with
   "open in map" links and ODbL attribution).
 - **A destination guide** intro with a link to the full article (Wikivoyage, CC BY-SA attribution).
-- **Public holidays** for the destination country this year (Nager.Date), because closed museums
+- **Upcoming public holidays** in the destination country, across the turn of the year (Nager.Date), because closed museums
   are the kind of surprise a club should catch for you.
 
 Each section carries its own honest status (`ok`, `empty`, `unavailable`, `disabled`), so one failed

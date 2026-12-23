@@ -162,7 +162,7 @@ test('repeated and simultaneous briefings share one upstream call per source', a
     const get = (city) => fetch(`${base}/v1/concierge?city=${city}`).then((res) => res.json());
     const [first] = await Promise.all([get('Lisbon'), get('Lisbon'), get('lisbon')]);
     await get('LISBON');
-    assert.equal(new Set(urls.map((url) => new URL(url).host)).size, urls.length, urls.join('\n'));
+    assert.equal(new Set(urls).size, urls.length, urls.join('\n'));
     const before = urls.length;
 
     // Weather goes stale within hours; the destination and the rest do not.

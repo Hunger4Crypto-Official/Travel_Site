@@ -92,6 +92,8 @@ export function loadConfig(env = process.env) {
     // Managed booking (/v1/orders): aggregators are the merchant of record.
     bookingEnabled: env.BOOKING_ENABLED !== 'false',
     ordersFile: env.ORDERS_FILE || null,
+    // Remembers keyed requests, so a retry after a restart is still recognized.
+    idempotencyFile: env.IDEMPOTENCY_FILE || null,
     ordersMaxEntries: values.ORDERS_MAX_ENTRIES,
     duffelToken: env.DUFFEL_TOKEN || null,
     duffelEnv: env.DUFFEL_ENV === 'production' ? 'production' : 'test',

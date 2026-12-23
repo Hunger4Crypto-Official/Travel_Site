@@ -2,11 +2,17 @@ import { success, error } from '../utils/formatter.js';
 import { authenticate, createRequestContext, responseHeaders } from '../utils/http.js';
 import { readJsonBody, readRawBody } from '../utils/requestBody.js';
 import { lockOffer } from '../booking/offerLock.js';
+import { bodyFingerprint, idempotencyKey } from '../utils/idempotencyStore.js';
 import { toPrometheus } from '../observability/prometheus.js';
 import { CATEGORIES as PLACE_CATEGORIES } from '../enrichment/places.js';
 
 const SOURCE = 'the-travel-club';
 const SESSION_COOKIE = 'tc_session';
+const MAX_IDEMPOTENCY_KEY_LENGTH = 200;
+// Longer than any supplier call: a keyed request still open after this was cut
+// off, for example by a restart, and will never report back.
+const STALE_REQUEST_MS = 120000;
+const OUTCOME_UNKNOWN = 'We could not confirm whether this went through. Check your trips or membership before trying again.';
 
 // Routes that accept a non-GET method, and the full method set each advertises
 // in its Allow header. Every other path is GET-only.
@@ -109,23 +115,70 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
     fail(429, 'Too many requests. Please slow down.', { retryAfter });
     return true;
   };
-  // Idempotency for money/booking mutations: a repeated request with the same
-  // Idempotency-Key replays the first response instead of acting twice.
-  const idemKeyFor = (principalKey) => {
-    const header = req.headers['idempotency-key'];
-    return idempotencyStore && header ? idempotencyStore.keyFor(principalKey, req.method, url.pathname, header) : null;
+  // Runs a money or booking mutation at most once per Idempotency-Key and sends
+  // the response. A duplicate gets the first answer, or a 409 while there is none.
+  const once = async (principalKey, statusCode, meta, action) => {
+    const body = await readJsonBody(req);
+    const payloadFor = (data) => success(SOURCE, data, { brand: brandMeta, requestId: context.requestId, version: brand.apiVersion, ...meta });
+    const clientKey = req.headers['idempotency-key'];
+    if (!idempotencyStore || clientKey === undefined) {
+      return sendJson(res, statusCode, payloadFor(await action(body, null)), context, logger);
+    }
+    if (!clientKey.trim() || clientKey.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
+      return fail(400, `Idempotency-Key must be 1 to ${MAX_IDEMPOTENCY_KEY_LENGTH} characters`);
+    }
+
+    const idem = idempotencyKey(principalKey, req.method, pathname, clientKey);
+    const fingerprint = bodyFingerprint(body);
+    const entry = await idempotencyStore.begin(idem, fingerprint);
+    if (entry.state !== 'new') {
+      if (entry.fingerprint !== fingerprint) {
+        return fail(422, 'This request was already submitted with different details. Check your trips or membership before trying again.');
+      }
+      if (entry.state === 'done') {
+        res.setHeader('Idempotent-Replay', 'true');
+        return sendJson(res, entry.statusCode, entry.body, context, logger);
+      }
+      if (Date.now() - entry.createdAt > STALE_REQUEST_MS) return fail(409, OUTCOME_UNKNOWN);
+      res.setHeader('Retry-After', '2');
+      return fail(409, 'This request is already being processed. Please wait a moment.');
+    }
+
+    let data;
+    try {
+      data = await action(body, idem);
+    } catch (err) {
+      const failedStatus = err.statusCode || 500;
+      if (failedStatus < 500 || err.expose) {
+        // Refused before anything happened, so the same key may be used again.
+        await release(idem);
+        throw err;
+      }
+      // A supplier or payment timeout can hide a success. Acting again could book
+      // or charge twice, so this key keeps answering that the outcome is unknown.
+      logger?.warn('Outcome of a keyed request is unknown', { requestId: context.requestId, error: err.message, details: err.details });
+      await remember(idem, failedStatus, error(OUTCOME_UNKNOWN, failedStatus, undefined, { requestId: context.requestId, version: brand.apiVersion }));
+      return fail(failedStatus, OUTCOME_UNKNOWN);
+    }
+    const payload = payloadFor(data);
+    await remember(idem, statusCode, payload);
+    return sendJson(res, statusCode, payload, context, logger);
   };
-  const replayIdempotent = (idem) => {
-    const cached = idem && idempotencyStore.get(idem);
-    if (!cached) return false;
-    res.setHeader('Idempotent-Replay', 'true');
-    sendJson(res, cached.statusCode, cached.body, context, logger);
-    return true;
+  const release = async (idem) => {
+    try {
+      await idempotencyStore.release(idem);
+    } catch (err) {
+      logger?.warn('Idempotency key could not be released', { requestId: context.requestId, error: err.message });
+    }
   };
-  const okIdempotent = (idem, statusCode, data, extraMeta = {}) => {
-    const body = success(SOURCE, data, { brand: brandMeta, requestId: context.requestId, version: brand.apiVersion, ...extraMeta });
-    if (idem) idempotencyStore.put(idem, statusCode, body);
-    return sendJson(res, statusCode, body, context, logger);
+  // The action already happened, so failing to store its answer must not turn it
+  // into an error. The key then stays in progress, which still blocks a repeat.
+  const remember = async (idem, statusCode, payload) => {
+    try {
+      await idempotencyStore.complete(idem, statusCode, payload);
+    } catch (err) {
+      logger?.warn('Idempotent response could not be stored', { requestId: context.requestId, error: err.message });
+    }
   };
   // Immutable audit trail for security- and money-relevant actions (no-op when
   // no audit sink is configured).
@@ -259,12 +312,11 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
         return ok(200, billingService.status(identity.user), { principal: userPrincipal });
       }
       if (pathname === '/v1/billing/subscribe') {
-        const idem = idemKeyFor(userPrincipal);
-        if (replayIdempotent(idem)) return;
-        const body = await readJsonBody(req);
-        const subscribed = await billingService.subscribe(identity.user, body.tier);
-        audit({ actor: identity.user.id, action: 'billing.subscribe', target: body.tier });
-        return okIdempotent(idem, 200, subscribed, { principal: userPrincipal });
+        return await once(userPrincipal, 200, { principal: userPrincipal }, async (body, idem) => {
+          const subscribed = await billingService.subscribe(identity.user, body.tier, { idempotencyKey: idem });
+          audit({ actor: identity.user.id, action: 'billing.subscribe', target: body.tier });
+          return subscribed;
+        });
       }
       const cancelled = await billingService.cancel(identity.user);
       audit({ actor: identity.user.id, action: 'billing.cancel' });
@@ -287,10 +339,7 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
       if (pathname === '/v1/loyalty') {
         return ok(200, await loyaltyService.summary(identity.user), { principal: userPrincipal });
       }
-      const idem = idemKeyFor(userPrincipal);
-      if (replayIdempotent(idem)) return;
-      const body = await readJsonBody(req);
-      return okIdempotent(idem, 200, await loyaltyService.redeem(identity.user, body.points), { principal: userPrincipal });
+      return await once(userPrincipal, 200, { principal: userPrincipal }, (body) => loyaltyService.redeem(identity.user, body.points));
     } catch (err) {
       const statusCode = err.statusCode || 500;
       const message = publicMessage(err, statusCode);
@@ -418,12 +467,11 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
       if (throttled(writeLimiter, principal)) return;
       if (pathname === '/v1/orders') {
         if (req.method === 'POST') {
-          const idem = idemKeyFor(principal);
-          if (replayIdempotent(idem)) return;
-          const body = await readJsonBody(req);
-          const order = await bookingService.createOrder(body, { principal, tier });
-          audit({ actor: principal, action: 'order.create', target: order.id, meta: { total: order.total } });
-          return okIdempotent(idem, 201, order, { principal });
+          return await once(principal, 201, { principal }, async (body, idem) => {
+            const order = await bookingService.createOrder(body, { principal, tier, idempotencyKey: idem });
+            audit({ actor: principal, action: 'order.create', target: order.id, meta: { total: order.total } });
+            return order;
+          });
         }
         return ok(200, await bookingService.listOrders({ principal }), { principal });
       }

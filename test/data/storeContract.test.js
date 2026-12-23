@@ -106,6 +106,27 @@ function contract(name, open, options = {}) {
       assert.ok(await storage.ledger.count() >= 2);
     });
 
+    test('idempotency: one of many simultaneous requests wins, and the rest see its state', async () => {
+      const { idempotency } = storage;
+      const key = email();
+      const claims = await Promise.all(Array.from({ length: 5 }, async () => idempotency.begin(key, 'f1')));
+      assert.equal(claims.filter((claim) => claim.state === 'new').length, 1);
+      const waiting = claims.find((claim) => claim.state === 'in_progress');
+      assert.equal(waiting.fingerprint, 'f1');
+      assert.equal(typeof waiting.createdAt, 'number');
+
+      await idempotency.complete(key, 201, { data: { id: 'o1' } });
+      await idempotency.release(key); // a finished request is never forgotten
+      const { createdAt, ...replay } = await idempotency.begin(key, 'f2');
+      assert.deepEqual(replay, { state: 'done', fingerprint: 'f1', statusCode: 201, body: { data: { id: 'o1' } } });
+      assert.equal(createdAt, waiting.createdAt);
+
+      const refused = email();
+      await idempotency.begin(refused, 'f1');
+      await idempotency.release(refused);
+      assert.deepEqual(await idempotency.begin(refused, 'f1'), { state: 'new' });
+    });
+
     test('the services work end to end: book, earn, subscribe, webhook, cancel, redeem', async () => {
       const { accounts, orders, ledger, transaction } = storage;
       const accountService = new AccountService({ store: accounts, sessions: createSessionManager({ secret: 'contract-secret' }) });
@@ -193,6 +214,16 @@ describe('Postgres only', { skip: skipWithoutDatabase }, () => {
     assert.equal(await storage.orders.count(), 0);
     await storage.close();
     assert.equal((await storage.check()).ok, false, 'a closed or unreachable database is reported');
+    await database.drop();
+  });
+
+  test('an idempotency key is free again after a day', async () => {
+    const database = await createScratchDatabase();
+    const storage = await createStorage({ databaseUrl: database.url });
+    await storage.idempotency.begin('k', 'f1');
+    await database.query('UPDATE $schema.idempotency_keys SET created_at = created_at - 86400001');
+    assert.deepEqual(await storage.idempotency.begin('k', 'f2'), { state: 'new' });
+    await storage.close();
     await database.drop();
   });
 

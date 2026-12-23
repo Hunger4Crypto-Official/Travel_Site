@@ -58,5 +58,21 @@ CREATE INDEX IF NOT EXISTS loyalty_ledger_owner_idx ON loyalty_ledger (owner);
     // Billing webhooks identify a member only by subscription id.
     id: '002_accounts_subscription_index',
     sql: 'CREATE INDEX IF NOT EXISTS accounts_subscription_idx ON accounts (subscription_id) WHERE subscription_id IS NOT NULL;'
+  },
+  {
+    // status_code stays null while the first request with a key is running.
+    // Rows are deleted a day after they are created.
+    id: '003_idempotency_keys',
+    sql: `
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  key TEXT PRIMARY KEY,
+  fingerprint TEXT NOT NULL,
+  status_code INTEGER,
+  body JSONB,
+  created_at BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idempotency_keys_created_idx ON idempotency_keys (created_at);
+`
   }
 ];

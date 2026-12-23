@@ -16,7 +16,8 @@ export class BillingService {
     this.requireLiveGateway = requireLiveGateway;
   }
 
-  async subscribe(user, tierId) {
+  // idempotencyKey, when the caller has one, lets the gateway recognize a retry.
+  async subscribe(user, tierId, { idempotencyKey = null } = {}) {
     const tier = getTier(tierId);
     if (!tier || tier.id === 'free') {
       throw badRequest('Choose a paid membership tier (silver or gold)');
@@ -29,11 +30,11 @@ export class BillingService {
     }
     let customerId = user.stripeCustomerId;
     if (!customerId) {
-      const customer = await this.gateway.createCustomer({ email: user.email, userId: user.id });
+      const customer = await this.gateway.createCustomer({ email: user.email, userId: user.id, idempotencyKey });
       customerId = customer.customerId;
     }
     const subscription = await this.gateway.createSubscription({
-      customerId, priceId: this.priceIds[tierId] ?? null, tierId
+      customerId, priceId: this.priceIds[tierId] ?? null, tierId, idempotencyKey
     });
     const updated = await this.store.update(user.id, {
       tier: tierId,

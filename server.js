@@ -24,7 +24,6 @@ import { createLoyaltyService } from './src/loyalty/index.js';
 import { createAssistantService } from './src/assistant/index.js';
 import { createStorage } from './src/data/storage.js';
 import { assertProductionReady } from './src/config/validate.js';
-import { IdempotencyStore } from './src/utils/idempotencyStore.js';
 import { AuditLog } from './src/observability/auditLog.js';
 import { createPublicHolidays } from './src/enrichment/publicHolidays.js';
 import { createWeather } from './src/enrichment/weather.js';
@@ -126,9 +125,7 @@ const bookingService = createBookingService(config, { loyalty: loyaltyService, o
 const authLimiter = new KeyedRateLimiter({ capacity: config.authRateLimitCapacity, refillPerMinute: config.authRateLimitCapacity });
 const writeLimiter = new KeyedRateLimiter({ capacity: config.writeRateLimitCapacity, refillPerMinute: config.writeRateLimitCapacity });
 
-// Idempotency for money/booking mutations, an immutable audit trail, and a free
-// public-holidays enrichment (keyless, enrichment only, never pricing/booking).
-const idempotencyStore = new IdempotencyStore();
+// An immutable audit trail and a free public-holidays enrichment (keyless, enrichment only, never pricing/booking).
 const auditLog = new AuditLog({ filePath: config.auditLogFile, maxEntries: config.auditLogMaxEntries });
 const holidays = createPublicHolidays({ fetchJson, enabled: config.holidaysEnabled });
 
@@ -140,7 +137,7 @@ const places = createPlaces({ fetchJson, enabled: config.conciergeEnabled, timeo
 const guides = createGuides({ fetchJson, enabled: config.conciergeEnabled, timeoutMs: config.providerTimeoutMs });
 const concierge = createConcierge({ weather, places, guides, holidays });
 
-const server = createServer((req, res) => handleRequest(req, res, { engine, brand, logger, config, openapiSpec, pages, assets, accountService, bookingService, billingService, loyaltyService, assistantService, authLimiter, writeLimiter, offerSecret, idempotencyStore, auditLog, holidays, concierge, storage }));
+const server = createServer((req, res) => handleRequest(req, res, { engine, brand, logger, config, openapiSpec, pages, assets, accountService, bookingService, billingService, loyaltyService, assistantService, authLimiter, writeLimiter, offerSecret, idempotencyStore: storage.idempotency, auditLog, holidays, concierge, storage }));
 
 server.listen(config.port, () => {
   logger.info('Server started', { service: brand.name, acronym: brand.acronym, port: config.port, nodeEnv: config.nodeEnv });

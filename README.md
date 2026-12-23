@@ -76,7 +76,7 @@ key (API keys remain for programmatic clients and the ops-only `/ready` and `/me
   and the member-rate gate arrive in later phases.
 - **Persistence:** set `DATABASE_URL` and members, orders, and points live in Postgres. Without it
   they are in memory, or in JSONL files for a single instance (`ACCOUNTS_FILE`, `ORDERS_FILE`,
-  `LOYALTY_FILE`). Production refuses to start with neither.
+  `LOYALTY_FILE`, `IDEMPOTENCY_FILE`). Production refuses to start with neither.
 - Accounts can be disabled entirely with `ACCOUNTS_ENABLED=false` (the auth routes then return 404).
 
 ## Managed booking
@@ -182,8 +182,13 @@ Beyond the red-team fixes, a production-readiness pass added the operational saf
 money-handling service needs:
 
 - **Idempotency.** `POST /v1/orders`, `/v1/billing/subscribe`, and `/v1/loyalty/redeem` accept an
-  `Idempotency-Key` header; a retried request replays the first response (`Idempotent-Replay: true`)
-  rather than booking or charging twice.
+  `Idempotency-Key` header, and the app always sends one. The key is recorded before anything
+  happens and bound to the request body: a repeat replays the first response
+  (`Idempotent-Replay: true`), one sent while the first is running gets `409`, and one with a different
+  body gets `422`. If a supplier or payment call fails without a clear answer, the key keeps reporting
+  that the outcome is unknown instead of acting again. Keys last a day, survive a restart, are shared
+  by every instance on the same database, and are passed on to Stripe. A request without a key is
+  not de-duplicated.
 - **Immutable audit trail.** Signups, logins, subscription changes, and order create/cancel are
   recorded to an append-only log (`AUDIT_LOG_FILE`) that redacts secret-like fields.
 - **Un-spoofable rate-limit identity.** `X-Forwarded-For` is ignored unless `TRUST_PROXY_HOPS` is set

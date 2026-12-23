@@ -147,8 +147,14 @@ function money(p){ if(!p||p.total==null) return 'n/a'; return (p.currency||'USD'
 function toast(msg){ const old=document.querySelector('.toast'); if(old) old.remove(); const t=el('<div class="toast">'+esc(msg)+'</div>'); document.body.appendChild(t); setTimeout(()=>t.remove(),3200); }
 function isoAhead(d){ return new Date(Date.now()+d*86400000).toISOString().slice(0,10); }
 
+// Names one booking or subscription attempt, so that sending it again (a double
+// tap, a dropped connection) returns the first result instead of a second order.
+// getRandomValues also works on plain http, where randomUUID does not exist.
+function requestKey(){ return Array.from(crypto.getRandomValues(new Uint8Array(16)), b=>b.toString(16).padStart(2,'0')).join(''); }
+
 async function api(path, opts){
   opts=opts||{}; const init={ method:opts.method||'GET', headers:{} };
+  if(opts.key) init.headers['idempotency-key']=opts.key;
   if(opts.body!==undefined){ init.headers['content-type']='application/json'; init.body=JSON.stringify(opts.body); }
   const res=await fetch(path, init);
   let json=null; try{ json=await res.json(); }catch(e){}
@@ -290,10 +296,11 @@ function openBooking(offer){
   fees.appendChild(el('<div class="kv total"><span>Total</span><span>'+cur+' '+total+'</span></div>'));
   sheet.appendChild(fees);
   sheet.appendChild(el('<div class="sub" style="margin:10px 2px 0;font-size:11px">'+(demo?'You can cancel the demo from your trips.':'Cancel anytime from your trips. Any refund follows the provider policy and is shown when you cancel.')+'</div>'));
+  const key=requestKey();
   const confirm=el('<button class="btn alt" style="margin-top:14px">'+action+'</button>');
   confirm.onclick=async()=>{ confirm.disabled=true; confirm.textContent='Booking...';
     try{
-      const order=await api('/v1/orders',{method:'POST',body:{type:state.type,offer:offer,passengers:[{givenName:q('b_given'),familyName:q('b_family')}],contact:{email:q('b_email')}}});
+      const order=await api('/v1/orders',{method:'POST',key:key,body:{type:state.type,offer:offer,passengers:[{givenName:q('b_given'),familyName:q('b_family')}],contact:{email:q('b_email')}}});
       bg.remove(); showConfirmation(order);
     }catch(e){ confirm.disabled=false; confirm.textContent=action; toast(e.message); }
   };
@@ -499,7 +506,15 @@ async function auth(path){
   catch(e){ toast(e.message); }
 }
 async function logout(){ try{ await api('/v1/auth/logout',{method:'POST'}); }catch(e){} state.me=null; go('search'); }
-async function subscribe(tier){ try{ const d=await api('/v1/billing/subscribe',{method:'POST',body:{tier:tier}}); state.me=d.member; toast('You are now a '+d.member.tierName+' member'); go('account'); }catch(e){ toast(e.message); } }
+const subscribeKeys={};
+async function subscribe(tier){
+  // Keep the key while the outcome is open, so another tap asks about the same attempt.
+  const key=subscribeKeys[tier]||(subscribeKeys[tier]=requestKey());
+  try{
+    const d=await api('/v1/billing/subscribe',{method:'POST',key:key,body:{tier:tier}});
+    delete subscribeKeys[tier]; state.me=d.member; toast('You are now a '+d.member.tierName+' member'); go('account');
+  }catch(e){ if(e.status && e.status<500 && e.status!==409) delete subscribeKeys[tier]; toast(e.message); }
+}
 async function cancelSub(){ try{ const d=await api('/v1/billing/cancel',{method:'POST'}); state.me=d.member; toast('Membership cancelled'); go('account'); }catch(e){ toast(e.message); } }
 async function redeem(points){ try{ const d=await api('/v1/loyalty/redeem',{method:'POST',body:{points:points}}); toast('Redeemed for '+d.creditUsd+' USD credit'); go('account'); }catch(e){ toast(e.message); } }
 

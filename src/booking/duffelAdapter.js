@@ -62,7 +62,7 @@ export function createDuffelAdapter({ token = null, env = 'test', fetchJson = nu
   // whatever DUFFEL_ENV says.
   if (live && token.startsWith('duffel_live_')) env = 'production';
 
-  async function book({ offer, passengers, contact } = {}) {
+  async function book({ offer, passengers, contact, idempotencyKey = null } = {}) {
     // --- Validation (client-safe 400s, no em dashes) -------------------------
     if (!offer || typeof offer !== 'object' || typeof offer.id !== 'string' || !offer.price || typeof offer.price !== 'object') {
       throw badRequest('A valid flight offer is required to book');
@@ -93,7 +93,10 @@ export function createDuffelAdapter({ token = null, env = 'test', fetchJson = nu
         type: 'instant',
         selected_offers: [offer.id],
         passengers: mapPassengers(passengers),
-        payments: [{ type: 'balance', amount: String(offer.price.total), currency: offer.price.currency }]
+        payments: [{ type: 'balance', amount: String(offer.price.total), currency: offer.price.currency }],
+        // Duffel documents no idempotency header. Recording the key on the order
+        // makes one whose response was lost findable in their dashboard.
+        ...(idempotencyKey ? { metadata: { idempotency_key: idempotencyKey } } : {})
       }
     };
 

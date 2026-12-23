@@ -121,8 +121,11 @@ limiting and requires an email provider to fully close.
 A subsequent production-readiness pass then hardened the operational surface:
 
 - **Idempotency for money mutations.** `POST /v1/orders`, `POST /v1/billing/subscribe`, and
-  `POST /v1/loyalty/redeem` honor an `Idempotency-Key` header: a retried request replays the first
-  response (`Idempotent-Replay: true`) instead of double-booking or double-charging.
+  `POST /v1/loyalty/redeem` honor an `Idempotency-Key` header, which the app always sends. The key is
+  claimed before the action starts and bound to the request body, so a repeat replays the first
+  response (`Idempotent-Replay: true`) and a simultaneous duplicate is refused (`409`). Requests
+  without a key, from other API clients, are not de-duplicated. Stored responses can contain the
+  booking's passenger names and contact, and are deleted within about a day.
 - **Immutable audit trail.** Signups, logins, logouts, subscription changes, and order
   create/cancel are recorded to an append-only log that redacts secret-like fields.
 - **Un-spoofable client identity.** Rate-limit keys are derived from the socket address by default;

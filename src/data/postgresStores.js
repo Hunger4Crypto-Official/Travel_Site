@@ -7,7 +7,7 @@
 // positional params ($1, $2, ...).
 //
 // The returned stores share the method surface and camelCase object shapes of
-// the in-memory AccountStore / OrderStore / LoyaltyLedger, which
+// the in-memory AccountStore / OrderStore / LoyaltyLedger / IdempotencyStore, which
 // test/data/storeContract.test.js proves against both. Client-facing strings
 // avoid em dashes on purpose.
 //
@@ -18,6 +18,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { MIGRATIONS } from './migrations.js';
+import { IDEMPOTENCY_TTL_MS } from '../utils/idempotencyStore.js';
 
 // Any fixed number works; it only has to be the same in every instance, so
 // that two of them starting together do not apply the same migration twice.
@@ -323,5 +324,38 @@ export function createPostgresStores({ query: runQuery, connect = null, now = ()
     }
   };
 
-  return { accounts, orders, ledger, transaction, migrate };
+  const idempotency = {
+    async begin(key, fingerprint) {
+      const timestamp = now();
+      await query('DELETE FROM idempotency_keys WHERE created_at <= $1', [timestamp - IDEMPOTENCY_TTL_MS]);
+      for (;;) {
+        // The insert decides: of any number of simultaneous requests with this
+        // key, in any number of instances, exactly one gets the row.
+        const inserted = await query(
+          `INSERT INTO idempotency_keys (key, fingerprint, created_at) VALUES ($1, $2, $3)
+           ON CONFLICT (key) DO NOTHING RETURNING key`,
+          [key, fingerprint, timestamp]
+        );
+        if (inserted.rows.length > 0) return { state: 'new' };
+        const { rows: [row] } = await query('SELECT * FROM idempotency_keys WHERE key = $1', [key]);
+        if (row) {
+          const entry = { fingerprint: row.fingerprint, createdAt: toNumber(row.created_at) };
+          return row.status_code === null
+            ? { state: 'in_progress', ...entry }
+            : { state: 'done', ...entry, statusCode: row.status_code, body: row.body };
+        }
+        // Released between the two statements: try to claim it again.
+      }
+    },
+
+    async complete(key, statusCode, body) {
+      await query('UPDATE idempotency_keys SET status_code = $2, body = $3 WHERE key = $1', [key, statusCode, JSON.stringify(body)]);
+    },
+
+    async release(key) {
+      await query('DELETE FROM idempotency_keys WHERE key = $1 AND status_code IS NULL', [key]);
+    }
+  };
+
+  return { accounts, orders, ledger, idempotency, transaction, migrate };
 }

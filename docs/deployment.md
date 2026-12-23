@@ -79,7 +79,7 @@ otherwise alerts are checked and notifications delivered N times.
   `Startup blocked` in the log. While running, `GET /ready` returns 503 when the
   database stops answering.
 - For a single instance without Postgres, set `ACCOUNTS_FILE`, `ORDERS_FILE`,
-  and `LOYALTY_FILE` to paths in a mounted directory (not single mounted files:
+  `LOYALTY_FILE`, and `IDEMPOTENCY_FILE` to paths in a mounted directory (not single mounted files:
   each write replaces the file). Never share those files between instances.
 - Price alerts, price history, and the audit log are kept in files
   (`ALERTS_FILE`, `PRICE_HISTORY_FILE`, `AUDIT_LOG_FILE`); without them they

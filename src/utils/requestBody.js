@@ -26,15 +26,18 @@ export function readRawBody(req, { maxBytes = DEFAULT_MAX_BYTES } = {}) {
 }
 
 // JSON-parses the capped body. Rejects with a 400-tagged error on malformed
-// JSON; an empty body resolves to {}.
+// JSON or anything but an object; an empty body resolves to {}.
 export async function readJsonBody(req, options) {
   const text = (await readRawBody(req, options)).trim();
   if (!text) return {};
+  let body;
   try {
-    return JSON.parse(text);
+    body = JSON.parse(text);
   } catch {
     throw badRequest('Request body must be valid JSON');
   }
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) throw badRequest('Request body must be a JSON object');
+  return body;
 }
 
 function badRequest(message) {

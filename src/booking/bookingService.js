@@ -90,7 +90,7 @@ export class BookingService {
 
     let booking;
     try {
-      booking = await adapter.book({ offer, passengers, contact });
+      booking = await adapter.book({ offer, passengers, contact, idempotencyKey: context.idempotencyKey ?? null });
     } catch (err) {
       // Keep the failed attempt auditable, then surface the supplier's error.
       await this.store.update(pending.id, {

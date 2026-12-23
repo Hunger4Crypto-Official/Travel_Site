@@ -47,7 +47,7 @@ export function createStripeGateway({ secretKey = null, fetchJson = null, now = 
 
   // Issue a form-encoded POST/DELETE to Stripe, wrapping any rejection into a
   // client-safe 502 that keeps the raw upstream error on `.cause`.
-  async function stripeRequest(url, method, form) {
+  async function stripeRequest(url, method, form, idempotencyKey = null) {
     const options = {
       method,
       headers: {
@@ -55,6 +55,7 @@ export function createStripeGateway({ secretKey = null, fetchJson = null, now = 
         'Content-Type': 'application/x-www-form-urlencoded'
       }
     };
+    if (idempotencyKey) options.headers['Idempotency-Key'] = idempotencyKey;
     if (form) options.body = new URLSearchParams(form).toString();
     try {
       return await fetchJson(url, options);
@@ -63,7 +64,7 @@ export function createStripeGateway({ secretKey = null, fetchJson = null, now = 
     }
   }
 
-  async function createCustomer({ email, userId } = {}) {
+  async function createCustomer({ email, userId, idempotencyKey = null } = {}) {
     if (!isNonEmptyString(email) || !isNonEmptyString(userId)) {
       throw badRequest('A member email and id are required to set up billing');
     }
@@ -75,11 +76,11 @@ export function createStripeGateway({ secretKey = null, fetchJson = null, now = 
     const data = await stripeRequest(CUSTOMERS_URL, 'POST', {
       email,
       'metadata[userId]': userId
-    });
+    }, idempotencyKey && `${idempotencyKey}-customer`);
     return { customerId: data.id };
   }
 
-  async function createSubscription({ customerId, priceId, tierId } = {}) {
+  async function createSubscription({ customerId, priceId, tierId, idempotencyKey = null } = {}) {
     if (!isNonEmptyString(customerId)) {
       throw badRequest('A billing customer is required');
     }
@@ -100,7 +101,7 @@ export function createStripeGateway({ secretKey = null, fetchJson = null, now = 
     const data = await stripeRequest(SUBSCRIPTIONS_URL, 'POST', {
       customer: customerId,
       'items[0][price]': priceId
-    });
+    }, idempotencyKey && `${idempotencyKey}-subscription`);
     return {
       subscriptionId: data.id,
       status: data.status,

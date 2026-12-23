@@ -3,13 +3,14 @@ import { dirname } from 'node:path';
 import { AccountStore } from '../accounts/accountStore.js';
 import { OrderStore } from '../booking/orderStore.js';
 import { LoyaltyLedger } from '../loyalty/loyaltyLedger.js';
+import { IdempotencyStore } from '../utils/idempotencyStore.js';
 import { createPostgresStores } from './postgresStores.js';
 
 // Builds the stores for members, orders, and points: Postgres when DATABASE_URL
 // is set, otherwise in memory with optional JSONL files. Both kinds return the
 // same shape:
 //   kind                  'postgres' | 'file' | 'memory'
-//   accounts, orders, ledger
+//   accounts, orders, ledger, idempotency
 //   transaction(fn)       runs fn({ accounts, orders, ledger }) as one unit
 //   check()               { ok, error? }: can this storage keep a write now?
 //   close()
@@ -36,6 +37,7 @@ async function postgresStorage(config, logger) {
     accounts: stores.accounts,
     orders: stores.orders,
     ledger: stores.ledger,
+    idempotency: stores.idempotency,
     transaction: stores.transaction,
     async check() {
       try {
@@ -53,7 +55,8 @@ function localStorage(config) {
   const accounts = new AccountStore({ filePath: config.accountsFile, maxEntries: config.accountsMaxEntries });
   const orders = new OrderStore({ filePath: config.ordersFile, maxEntries: config.ordersMaxEntries });
   const ledger = new LoyaltyLedger({ filePath: config.loyaltyFile, maxEntries: config.loyaltyMaxEntries });
-  const stores = { accounts, orders, ledger };
+  const idempotency = new IdempotencyStore({ filePath: config.idempotencyFile });
+  const stores = { accounts, orders, ledger, idempotency };
   const failure = () => Object.values(stores).find((store) => store.lastPersistError)?.lastPersistError ?? null;
 
   // An unreadable file, a read-only path, or a missing directory should stop the

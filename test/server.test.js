@@ -39,7 +39,7 @@ test('with DATABASE_URL set, members survive a restart', { skip: skipWithoutData
 test('with store files set, members survive a restart', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'server-'));
   const file = (name) => join(dir, name);
-  await assertMembersSurviveRestart({ ACCOUNTS_FILE: file('a.jsonl'), ORDERS_FILE: file('o.jsonl'), LOYALTY_FILE: file('l.jsonl') }, 'file');
+  await assertMembersSurviveRestart({ ACCOUNTS_FILE: file('a.jsonl'), ORDERS_FILE: file('o.jsonl'), LOYALTY_FILE: file('l.jsonl'), IDEMPOTENCY_FILE: file('i.jsonl') }, 'file');
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -68,7 +68,7 @@ test('development starts in memory with a warning, and survives a malformed requ
 test('production refuses a demo booking and never offers one', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'server-'));
   const file = (name) => join(dir, name);
-  const server = await startServer({ ...productionEnv, ACCOUNTS_FILE: file('a.jsonl'), ORDERS_FILE: file('o.jsonl'), LOYALTY_FILE: file('l.jsonl') });
+  const server = await startServer({ ...productionEnv, ACCOUNTS_FILE: file('a.jsonl'), ORDERS_FILE: file('o.jsonl'), LOYALTY_FILE: file('l.jsonl'), IDEMPOTENCY_FILE: file('i.jsonl') });
   try {
     const signup = await post(`${server.base}/v1/auth/signup`, credentials);
     const cookie = signup.headers.get('set-cookie').split(';')[0];

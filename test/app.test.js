@@ -50,3 +50,28 @@ test('the booking sheet says a demo reserves and charges nothing', () => {
   assert.ok(body.text.includes(DEMO));
   assert.match(body.text, /nothing is charged/);
 });
+
+test('every tap on one booking sheet sends the same key, and a new sheet sends another', async () => {
+  const keys = [];
+  const { app, body, run } = loadApp({ fetch: async (path, init) => { keys.push(init.headers['idempotency-key']); throw new Error('connection lost'); } });
+  run("state.me = { email: 'ada@example.com', tier: 'free' }");
+  app.openBooking(offer());
+  const confirm = body.children[0].children[0].children.at(-1);
+  await confirm.onclick();
+  await confirm.onclick();
+  app.openBooking(offer());
+  await body.children.at(-1).children[0].children.at(-1).onclick();
+  assert.match(keys[0], /^[0-9a-f]{32}$/);
+  assert.equal(keys[1], keys[0]);
+  assert.notEqual(keys[2], keys[0]);
+});
+
+test('subscribing keeps its key until the outcome is known', async () => {
+  const keys = [];
+  const answers = [() => { throw new Error('connection lost'); }, () => jsonResponse(409, {}), () => jsonResponse(400, {}), () => jsonResponse(400, {})];
+  const { app } = loadApp({ fetch: async (path, init) => { keys.push(init.headers['idempotency-key']); return answers.shift()(); } });
+  for (let i = 0; i < 4; i += 1) await app.subscribe('gold');
+  assert.equal(keys[1], keys[0]);
+  assert.equal(keys[2], keys[0]);
+  assert.notEqual(keys[3], keys[0], 'a definite refusal ends the attempt');
+});

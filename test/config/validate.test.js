@@ -96,11 +96,11 @@ test('alerts webhooks enabled triggers hard requirement', () => {
 
 test('production needs storage that survives a restart', () => {
   const none = productionReadiness(goodConfig({ databaseUrl: null }));
-  assert.deepEqual(none.issues, ['DATABASE_URL must be set in production (or, for a single instance, ACCOUNTS_FILE, ORDERS_FILE, LOYALTY_FILE)']);
+  assert.deepEqual(none.issues, ['DATABASE_URL must be set in production (or, for a single instance, ACCOUNTS_FILE, ORDERS_FILE, IDEMPOTENCY_FILE, LOYALTY_FILE)']);
   // Only what is still missing is named, and a disabled feature needs nothing.
-  const partial = productionReadiness(goodConfig({ databaseUrl: null, accountsFile: 'a', loyaltyFile: 'l' }));
+  const partial = productionReadiness(goodConfig({ databaseUrl: null, accountsFile: 'a', idempotencyFile: 'i', loyaltyFile: 'l' }));
   assert.match(partial.issues[0], /for a single instance, ORDERS_FILE\)/);
-  assert.equal(productionReadiness(goodConfig({ databaseUrl: null, accountsFile: 'a', loyaltyFile: 'l', ordersFile: 'o' })).ok, true);
+  assert.equal(productionReadiness(goodConfig({ databaseUrl: null, accountsFile: 'a', idempotencyFile: 'i', loyaltyFile: 'l', ordersFile: 'o' })).ok, true);
   assert.equal(productionReadiness(goodConfig({ databaseUrl: null, accountsEnabled: false, bookingEnabled: false })).ok, true);
 });
 

@@ -30,6 +30,7 @@ export function productionReadiness(config) {
     const missing = [
       ['ACCOUNTS_FILE', config.accountsEnabled, config.accountsFile],
       ['ORDERS_FILE', config.bookingEnabled, config.ordersFile],
+      ['IDEMPOTENCY_FILE', config.bookingEnabled || config.accountsEnabled, config.idempotencyFile],
       ['LOYALTY_FILE', config.accountsEnabled && config.loyaltyEnabled, config.loyaltyFile]
     ].filter(([, enabled, file]) => enabled && !file).map(([name]) => name);
     if (missing.length > 0) {

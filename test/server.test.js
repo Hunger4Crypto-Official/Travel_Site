@@ -153,3 +153,37 @@ test('production refuses to sell a membership even with live Stripe keys, and sa
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a member can download and delete their data; privacy and terms are public', async () => {
+  const server = await startServer({ CONTACT_EMAIL: 'help@example.com' });
+  try {
+    const cookie = (await post(`${server.base}/v1/auth/signup`, credentials)).headers.get('set-cookie').split(';')[0];
+    assert.equal((await fetch(`${server.base}/v1/me/export`)).status, 401);
+    const exported = await fetch(`${server.base}/v1/me/export`, { headers: { cookie } });
+    assert.match(exported.headers.get('content-disposition'), /attachment/);
+    assert.equal((await exported.json()).data.profile.email, credentials.email);
+
+    assert.equal((await post(`${server.base}/v1/me/delete`, credentials)).status, 401);
+    assert.equal((await post(`${server.base}/v1/me/delete`, { password: 'wrong-password' }, { cookie })).status, 403);
+    const deleted = await post(`${server.base}/v1/me/delete`, credentials, { cookie });
+    assert.deepEqual((await deleted.json()).data, { deleted: true, bookingsKept: 0 });
+    assert.match(deleted.headers.get('set-cookie'), /Max-Age=0/);
+    assert.equal((await fetch(`${server.base}/v1/me`, { headers: { cookie } })).status, 401);
+    assert.equal((await post(`${server.base}/v1/auth/login`, credentials)).status, 401);
+
+    const reset = await post(`${server.base}/v1/auth/reset-request`, credentials);
+    assert.equal(reset.status, 503);
+    assert.match((await reset.json()).error.message, /does not send email\. Please write to help@example\.com/);
+    assert.equal((await post(`${server.base}/v1/auth/reset`, { token: 'x', password: 'new-password' })).status, 400);
+
+    for (const path of ['/privacy', '/terms']) {
+      const page = await fetch(`${server.base}${path}`);
+      assert.match(page.headers.get('content-type'), /text\/html/);
+      const html = await page.text();
+      assert.match(html, /mailto:help@example\.com/);
+      assert.doesNotMatch(html, /\{\{/);
+    }
+  } finally {
+    await server.stop();
+  }
+});

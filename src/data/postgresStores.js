@@ -239,6 +239,11 @@ export function createPostgresStores({ query: runQuery, connect = null, now = ()
       return mapAccountRow(rows[0]);
     },
 
+    async remove(id) {
+      const { rows } = await query('DELETE FROM accounts WHERE id = $1 RETURNING id', [id]);
+      return rows.length > 0;
+    },
+
     async count() {
       const { rows } = await query('SELECT COUNT(*)::int AS count FROM accounts');
       return rows[0].count;
@@ -291,6 +296,27 @@ export function createPostgresStores({ query: runQuery, connect = null, now = ()
       return mapOrderRow(rows[0]);
     },
 
+    async remove(id) {
+      const { rows } = await query('DELETE FROM orders WHERE id = $1 RETURNING id', [id]);
+      return rows.length > 0;
+    },
+
+    // As in OrderStore: the booking stays, the people go. `data` repeats the owner.
+    async detach(id, owner) {
+      const { rows } = await query(
+        `UPDATE orders SET owner = $2, updated_at = $4,
+           data = COALESCE(data, '{}'::jsonb) || $3::jsonb
+         WHERE id = $1 RETURNING *`,
+        [id, owner, { owner, passengers: [], contact: null }, now()]
+      );
+      return mapOrderRow(rows[0]);
+    },
+
+    async removeOlderThan(owner, before) {
+      const { rows } = await query('DELETE FROM orders WHERE owner = $1 AND created_at < $2 RETURNING id', [owner, before]);
+      return rows.length;
+    },
+
     async count() {
       const { rows } = await query('SELECT COUNT(*)::int AS count FROM orders');
       return rows[0].count;
@@ -319,6 +345,11 @@ export function createPostgresStores({ query: runQuery, connect = null, now = ()
       return rows.map(mapLedgerRow);
     },
 
+    async removeOwner(owner) {
+      const { rows } = await query('DELETE FROM loyalty_ledger WHERE owner = $1 RETURNING id', [owner]);
+      return rows.length;
+    },
+
     async count() {
       const { rows } = await query('SELECT COUNT(*)::int AS count FROM loyalty_ledger');
       return rows[0].count;
@@ -326,16 +357,16 @@ export function createPostgresStores({ query: runQuery, connect = null, now = ()
   };
 
   const idempotency = {
-    async begin(key, fingerprint) {
+    async begin(key, fingerprint, owner = null) {
       const timestamp = now();
       await query('DELETE FROM idempotency_keys WHERE created_at <= $1', [timestamp - IDEMPOTENCY_TTL_MS]);
       for (;;) {
         // The insert decides: of any number of simultaneous requests with this
         // key, in any number of instances, exactly one gets the row.
         const inserted = await query(
-          `INSERT INTO idempotency_keys (key, fingerprint, created_at) VALUES ($1, $2, $3)
+          `INSERT INTO idempotency_keys (key, fingerprint, created_at, owner) VALUES ($1, $2, $3, $4)
            ON CONFLICT (key) DO NOTHING RETURNING key`,
-          [key, fingerprint, timestamp]
+          [key, fingerprint, timestamp, owner]
         );
         if (inserted.rows.length > 0) return { state: 'new' };
         const { rows: [row] } = await query('SELECT * FROM idempotency_keys WHERE key = $1', [key]);
@@ -355,6 +386,11 @@ export function createPostgresStores({ query: runQuery, connect = null, now = ()
 
     async release(key) {
       await query('DELETE FROM idempotency_keys WHERE key = $1 AND status_code IS NULL', [key]);
+    },
+
+    async removeOwner(owner) {
+      const { rows } = await query('DELETE FROM idempotency_keys WHERE owner = $1 RETURNING key', [owner]);
+      return rows.length;
     }
   };
 

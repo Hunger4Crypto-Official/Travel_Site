@@ -74,5 +74,11 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
 
 CREATE INDEX IF NOT EXISTS idempotency_keys_created_idx ON idempotency_keys (created_at);
 `
+  },
+  {
+    // The stored answers hold names and contact details, so a member who deletes
+    // their account must be able to take them along.
+    id: '004_idempotency_owner',
+    sql: 'ALTER TABLE idempotency_keys ADD COLUMN IF NOT EXISTS owner TEXT;'
   }
 ];

@@ -128,6 +128,43 @@ function contract(name, open, options = {}) {
       assert.deepEqual(await idempotency.begin(refused, 'f1'), { state: 'new' });
     });
 
+    test('one member can be removed from every store without touching another', async () => {
+      const { accounts, orders, ledger, idempotency } = storage;
+      const address = email();
+      const user = await accounts.create({ email: address, passwordHash: 'h' });
+      assert.equal(await accounts.remove(user.id), true);
+      assert.equal(await accounts.remove(user.id), false);
+      assert.equal(await accounts.findByEmail(address), null);
+      assert.notEqual((await accounts.create({ email: address, passwordHash: 'h' })).id, user.id, 'the address is free again');
+
+      const owner = `user:${email()}`;
+      const keep = `kept-${email()}`;
+      const first = await orders.create({ owner, type: 'flights', status: 'confirmed', live: true, passengers: [{ givenName: 'Ada' }], contact: { email: address } });
+      const second = await orders.create({ owner, type: 'hotels', status: 'confirmed' });
+      const detached = await orders.detach(first.id, keep);
+      assert.deepEqual([detached.owner, detached.passengers, detached.contact, detached.live], [keep, [], null, true]);
+      assert.deepEqual((await orders.list(owner)).map((order) => order.id), [second.id]);
+      assert.equal(await orders.remove(second.id), true);
+      assert.equal(await orders.remove(second.id), false);
+      assert.equal(await orders.removeOlderThan(keep, first.createdAt), 0);
+      assert.equal(await orders.removeOlderThan(keep, first.createdAt + 1), 1);
+      assert.equal(await orders.get(first.id), null);
+
+      await ledger.record({ owner, type: 'earn', points: 5, balanceAfter: 5 });
+      const other = await ledger.record({ owner: keep, type: 'earn', points: 5, balanceAfter: 5 });
+      assert.equal(await ledger.removeOwner(owner), 1);
+      assert.equal(await ledger.removeOwner(owner), 0);
+      assert.equal((await ledger.list(keep))[0].id, other.id);
+
+      const [mine, theirs] = [email(), email()];
+      await idempotency.begin(mine, 'f', owner);
+      await idempotency.begin(theirs, 'f', keep);
+      assert.equal(await idempotency.removeOwner(owner), 1);
+      assert.equal(await idempotency.removeOwner(owner), 0);
+      assert.equal((await idempotency.begin(theirs, 'f', keep)).state, 'in_progress');
+      assert.equal((await idempotency.begin(mine, 'f', owner)).state, 'new');
+    });
+
     test('the services work end to end: book, earn, subscribe, webhook, cancel', async () => {
       const { accounts, orders, ledger, transaction } = storage;
       const accountService = new AccountService({ store: accounts, sessions: createSessionManager({ secret: 'contract-secret' }) });

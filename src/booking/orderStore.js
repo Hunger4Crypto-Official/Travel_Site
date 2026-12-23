@@ -79,6 +79,24 @@ export class OrderStore {
     return updated;
   }
 
+  remove(id) {
+    if (!this.byId.delete(id)) return false;
+    this.persist();
+    return true;
+  }
+
+  // Keeps the booking but not the people: used when its member deletes their account.
+  detach(id, owner) {
+    return this.update(id, { owner, passengers: [], contact: null });
+  }
+
+  removeOlderThan(owner, before) {
+    const old = this.list(owner).filter((order) => order.createdAt < before);
+    for (const order of old) this.byId.delete(order.id);
+    if (old.length > 0) this.persist();
+    return old.length;
+  }
+
   evictOldest() {
     let oldestId = null;
     let oldestAt = Infinity;

@@ -112,6 +112,13 @@ export class AlertStore {
     return true;
   }
 
+  removeOwner(owner) {
+    const watches = this.list(owner);
+    for (const watch of watches) this.watches.delete(watch.id);
+    if (watches.length > 0) this.persist();
+    return watches.length;
+  }
+
   update(id, patch = {}) {
     const watch = this.watches.get(id);
     if (!watch) return null;

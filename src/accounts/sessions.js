@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const DEFAULT_TTL_MS = 604800000;
+const RESET_TTL_MS = 30 * 60 * 1000;
 
 // Stateless, HMAC-signed session tokens. A token is `payloadB64.sigB64`; the
 // payload carries the user id and an absolute expiry. Verification is fully
@@ -54,6 +55,14 @@ export function createSessionManager({ secret, ttlMs = DEFAULT_TTL_MS, now = () 
   }
 
   return { issue, verify };
+}
+
+// Tokens for the password reset link. They work like sessions but are signed with
+// a key of their own, so neither can be used as the other. They carry the token
+// generation, which a reset raises: each link works once, and only while no newer
+// reset or sign-out has happened.
+export function createResetTokens({ secret, now }) {
+  return createSessionManager({ secret: createHmac('sha256', secret).update('password-reset').digest('hex'), ttlMs: RESET_TTL_MS, now });
 }
 
 function base64url(str) {

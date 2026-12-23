@@ -113,3 +113,11 @@ test('assertProductionReady throws on bad config', () => {
 test('assertProductionReady does not throw on good config', () => {
   assert.doesNotThrow(() => assertProductionReady(goodConfig()));
 });
+
+test('half an email setup triggers an issue', () => {
+  const email = { resendApiKey: 're_x', emailFrom: 'club@example.com', appUrl: 'https://club.example' };
+  assert.equal(productionReadiness(goodConfig(email)).ok, true);
+  for (const missing of Object.keys(email)) {
+    assert.match(productionReadiness(goodConfig({ ...email, [missing]: null })).issues.join(), /RESEND_API_KEY, EMAIL_FROM, and APP_URL/, missing);
+  }
+});

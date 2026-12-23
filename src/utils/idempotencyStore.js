@@ -24,11 +24,13 @@ export function bodyFingerprint(body) {
 
 // Remembers each keyed request from the moment it starts, so a duplicate finds
 // it whether the first is still running or has finished:
-//   begin(key, fingerprint) -> { state: 'new' }          go ahead, it is yours
+//   begin(key, fingerprint, owner)
+//                           -> { state: 'new' }          go ahead, it is yours
 //                              { state: 'in_progress', fingerprint, createdAt }
 //                              { state: 'done', fingerprint, statusCode, body }
 //   complete(key, statusCode, body)   keep the answer for later duplicates
 //   release(key)                      nothing happened; the key is free again
+//   removeOwner(owner)                forget that caller's keys, whose answers hold their data
 // This version is in memory with optional JSONL persistence, like OrderStore.
 // src/data/postgresStores.js implements the same surface over Postgres, which is
 // what makes it hold across several instances.
@@ -65,11 +67,15 @@ export class IdempotencyStore {
     }
   }
 
-  begin(key, fingerprint) {
+  begin(key, fingerprint, owner = null) {
     this.dropExpired();
     const existing = this.byKey.get(key);
-    if (existing) return { ...existing };
-    this.byKey.set(key, { state: 'in_progress', fingerprint, createdAt: this.now() });
+    if (existing) {
+      const { owner: ignoredOwner, ...entry } = existing;
+      void ignoredOwner;
+      return entry;
+    }
+    this.byKey.set(key, { state: 'in_progress', fingerprint, owner, createdAt: this.now() });
     if (this.byKey.size > this.maxEntries) this.evictOldest();
     this.persist();
     return { state: 'new' };
@@ -86,6 +92,15 @@ export class IdempotencyStore {
     if (this.byKey.get(key)?.state !== 'in_progress') return;
     this.byKey.delete(key);
     this.persist();
+  }
+
+  removeOwner(owner) {
+    let removed = 0;
+    for (const [key, entry] of this.byKey) {
+      if (entry.owner === owner && this.byKey.delete(key)) removed += 1;
+    }
+    if (removed > 0) this.persist();
+    return removed;
   }
 
   dropExpired() {

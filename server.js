@@ -17,9 +17,11 @@ import { CurrencyConverter } from './src/utils/currency.js';
 import { PriceHistoryStore } from './src/utils/priceHistory.js';
 import { AlertStore } from './src/utils/alertStore.js';
 import { createNotifier } from './src/utils/notifier.js';
+import { createMailer } from './src/utils/mailer.js';
 import { createPushSender } from './src/utils/webPush.js';
 import { AccountService } from './src/accounts/accountService.js';
-import { createSessionManager } from './src/accounts/sessions.js';
+import { MemberData } from './src/accounts/memberData.js';
+import { createResetTokens, createSessionManager } from './src/accounts/sessions.js';
 import { createBookingService } from './src/booking/index.js';
 import { createBillingService } from './src/billing/index.js';
 import { createLoyaltyService } from './src/loyalty/index.js';
@@ -90,7 +92,20 @@ if (accountStore) {
   const sessions = createSessionManager({ secret: sessionSecret, ttlMs: config.sessionTtlMs });
   // One more attempt per minute once an account has used up its wrong guesses.
   const loginLimiter = new KeyedRateLimiter({ capacity: config.loginFailureLimit, refillPerMinute: 1, maxKeys: 50000 });
-  accountService = new AccountService({ store: accountStore, sessions, loginLimiter });
+  const mailer = createMailer({ apiKey: config.resendApiKey, from: config.emailFrom, timeoutMs: config.providerTimeoutMs });
+  if (!mailer) logger.warn('Members cannot reset a forgotten password: set RESEND_API_KEY and EMAIL_FROM to send email');
+  accountService = new AccountService({
+    store: accountStore,
+    sessions,
+    loginLimiter,
+    resetTokens: createResetTokens({ secret: sessionSecret }),
+    // Each address gets a few reset emails, however many are asked for.
+    resetLimiter: new KeyedRateLimiter({ capacity: 3, refillPerMinute: 1 / 20, maxKeys: 50000 }),
+    mailer,
+    appUrl: config.appUrl,
+    contactEmail: config.contactEmail,
+    logger
+  });
 }
 
 // Membership billing shares the account store so a subscription change updates
@@ -124,7 +139,9 @@ const engine = new TravelEngine({
 const openapiSpec = loadOpenapiSpec(logger);
 const pages = {
   app: loadPage('./public/app.html', logger),
-  admin: loadPage('./public/admin.html', logger)
+  admin: loadPage('./public/admin.html', logger),
+  privacy: loadLegalPage('./public/privacy.html'),
+  terms: loadLegalPage('./public/terms.html')
 };
 const assets = {
   '/manifest.webmanifest': loadPage('./public/manifest.webmanifest', logger),
@@ -149,6 +166,11 @@ const enrichmentLimiter = new KeyedRateLimiter({ capacity: config.enrichmentRate
 const auditLog = new AuditLog({ filePath: config.auditLogFile, maxEntries: config.auditLogMaxEntries });
 const holidays = createPublicHolidays({ fetchJson, enabled: config.holidaysEnabled });
 
+// What a member can download and delete.
+const memberData = accountService
+  ? new MemberData({ accountService, storage, engine, billingService, auditLog, retentionDays: config.orderRetentionDays })
+  : null;
+
 // In-trip concierge: weather (Open-Meteo), nearby places (OpenStreetMap
 // Overpass), and destination guides (Wikivoyage), composed with the public
 // holidays above. Enrichment only; never pricing or booking. Without weather,
@@ -168,7 +190,7 @@ const places = createPlaces({ fetchJson, enabled: config.conciergeEnabled, timeo
 const guides = createGuides({ fetchJson, enabled: config.conciergeEnabled, timeoutMs: config.providerTimeoutMs });
 const concierge = createConcierge({ weather, places, guides, holidays });
 
-const server = createServer((req, res) => handleRequest(req, res, { engine, brand, logger, config, openapiSpec, pages, assets, accountService, bookingService, billingService, loyaltyService, assistantService, authLimiter, writeLimiter, enrichmentLimiter, offerSecret, idempotencyStore: storage.idempotency, auditLog, holidays, concierge, storage }));
+const server = createServer((req, res) => handleRequest(req, res, { engine, brand, logger, config, openapiSpec, pages, assets, accountService, bookingService, billingService, loyaltyService, assistantService, authLimiter, writeLimiter, enrichmentLimiter, offerSecret, idempotencyStore: storage.idempotency, auditLog, holidays, concierge, storage, memberData }));
 
 server.listen(config.port, () => {
   logger.info('Server started', { service: brand.name, acronym: brand.acronym, port: config.port, nodeEnv: config.nodeEnv });
@@ -184,6 +206,23 @@ if (alertStore && config.alertsCheckIntervalMs > 0 && config.alertsSweepLeader) 
       .catch((err) => logger.warn('Alert sweep failed', { error: err.message }));
   }, config.alertsCheckIntervalMs);
   alertTimer.unref?.();
+}
+
+// Kept records of deleted members have an end date. Safe to run on every instance.
+async function purgeKeptBookings() {
+  try {
+    const removed = await memberData.purge();
+    if (removed > 0) logger.info('Kept bookings of deleted members removed', { removed });
+  } catch (err) {
+    logger.warn('Kept bookings could not be removed', { error: err.message });
+  }
+}
+if (!config.contactEmail && config.nodeEnv === 'production') {
+  logger.warn('CONTACT_EMAIL is not set, so the privacy and terms pages name nobody to write to');
+}
+if (memberData) {
+  purgeKeptBookings();
+  setInterval(purgeKeptBookings, 86400000).unref();
 }
 
 function loadOpenapiSpec(log) {
@@ -202,6 +241,15 @@ function loadPage(path, log) {
     log.warn('Page could not be loaded', { path, error: err.message });
     return null;
   }
+}
+
+// The privacy and terms pages name whom to write to.
+function loadLegalPage(path) {
+  const html = loadPage(path, logger);
+  const address = (config.contactEmail ?? '').replace(/[&<>"]/g, (char) => `&#${char.charCodeAt(0)};`);
+  return html && html.replaceAll('{{contact}}', address
+    ? `<a href="mailto:${address}">${address}</a>`
+    : 'a contact address that is not published yet');
 }
 
 for (const signal of ['SIGINT', 'SIGTERM']) {

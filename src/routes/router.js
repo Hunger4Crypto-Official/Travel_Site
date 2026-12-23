@@ -25,6 +25,9 @@ const methodAllows = new Map([
   ['/v1/auth/signup', 'POST, OPTIONS'],
   ['/v1/auth/login', 'POST, OPTIONS'],
   ['/v1/auth/logout', 'POST, OPTIONS'],
+  ['/v1/auth/reset-request', 'POST, OPTIONS'],
+  ['/v1/auth/reset', 'POST, OPTIONS'],
+  ['/v1/me/delete', 'POST, OPTIONS'],
   ['/v1/billing/subscribe', 'POST, OPTIONS'],
   ['/v1/billing/cancel', 'POST, OPTIONS'],
   ['/v1/billing/webhook', 'POST, OPTIONS'],
@@ -41,7 +44,9 @@ function allowedMethods(pathname) {
   return 'GET, OPTIONS';
 }
 
-const authPaths = new Set(['/v1/auth/signup', '/v1/auth/login', '/v1/auth/logout', '/v1/me']);
+const authPaths = new Set(['/v1/auth/signup', '/v1/auth/login', '/v1/auth/logout', '/v1/auth/reset-request', '/v1/auth/reset', '/v1/me', '/v1/me/export', '/v1/me/delete']);
+// Each costs a password hash or an email, or reveals whether a guess was right.
+const guardedAuthPaths = new Set(['/v1/auth/signup', '/v1/auth/login', '/v1/auth/reset-request', '/v1/auth/reset', '/v1/me/delete']);
 const billingPaths = new Set(['/v1/billing', '/v1/billing/subscribe', '/v1/billing/cancel', '/v1/billing/webhook']);
 const loyaltyPaths = new Set(['/v1/loyalty', '/v1/loyalty/redeem']);
 const assistantPaths = new Set(['/v1/assistant', '/v1/assistant/parse']);
@@ -61,7 +66,7 @@ const routeMap = new Map([
 
 // Versioned routes advertised in discovery responses (the unversioned aliases
 // stay available but are not promoted).
-const advertisedRoutes = [...[...routeMap.keys()].filter((path) => path.startsWith('/v1/')), '/v1/flights/calendar', '/v1/prices/history', '/v1/alerts', '/v1/clicks', '/v1/orders', '/v1/billing', '/v1/loyalty', '/v1/assistant', '/v1/trust', '/v1/holidays', '/v1/concierge', '/v1/auth/signup', '/v1/auth/login', '/v1/me'];
+const advertisedRoutes = [...[...routeMap.keys()].filter((path) => path.startsWith('/v1/')), '/v1/flights/calendar', '/v1/prices/history', '/v1/alerts', '/v1/clicks', '/v1/orders', '/v1/billing', '/v1/loyalty', '/v1/assistant', '/v1/trust', '/v1/holidays', '/v1/concierge', '/v1/auth/signup', '/v1/auth/login', '/v1/auth/reset-request', '/v1/auth/reset', '/v1/me', '/v1/me/export', '/v1/me/delete'];
 const openapiPaths = new Set(['/openapi.yaml', '/openapi.json', '/v1/openapi.yaml']);
 const protectedPaths = new Set(['/ready', '/metrics']);
 
@@ -73,6 +78,8 @@ const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'uns
 // A service worker runs under the policy of its own script. This one fetches the
 // app shell from this origin, which the API default would block.
 const WORKER_CSP = "default-src 'none'; connect-src 'self'; frame-ancestors 'none'";
+
+const pagePaths = new Set(['/app', '/admin', '/privacy', '/terms']);
 
 // Public static assets that make the web app installable (PWA). Served with a
 // long cache and their correct content types.
@@ -99,7 +106,7 @@ export async function handleRequest(req, res, deps) {
   }
 }
 
-async function routeRequest(req, res, { engine, brand, logger, config, openapiSpec = null, pages = {}, assets = {}, accountService = null, bookingService = null, billingService = null, loyaltyService = null, assistantService = null, authLimiter = null, writeLimiter = null, enrichmentLimiter = null, offerSecret = null, idempotencyStore = null, auditLog = null, holidays = null, concierge = null, storage = null }) {
+async function routeRequest(req, res, { engine, brand, logger, config, openapiSpec = null, pages = {}, assets = {}, accountService = null, bookingService = null, billingService = null, loyaltyService = null, assistantService = null, authLimiter = null, writeLimiter = null, enrichmentLimiter = null, offerSecret = null, idempotencyStore = null, auditLog = null, holidays = null, concierge = null, storage = null, memberData = null }) {
   const context = createRequestContext(req);
   setHeaders(res, responseHeaders({ requestId: context.requestId, origin: req.headers.origin, allowedOrigins: config.allowedOrigins }));
 
@@ -138,7 +145,7 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
 
     const idem = idempotencyKey(principalKey, req.method, pathname, clientKey);
     const fingerprint = bodyFingerprint(body);
-    const entry = await idempotencyStore.begin(idem, fingerprint);
+    const entry = await idempotencyStore.begin(idem, fingerprint, principalKey);
     if (entry.state !== 'new') {
       if (entry.fingerprint !== fingerprint) {
         return fail(422, 'This request was already submitted with different details. Check your trips or membership before trying again.');
@@ -239,8 +246,8 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
     return ok(200, serviceIndex(brand));
   }
 
-  if (pathname === '/app' || pathname === '/admin') {
-    const page = pathname === '/app' ? pages.app : pages.admin;
+  if (pagePaths.has(pathname)) {
+    const page = pages[pathname.slice(1)];
     if (!page) return fail(404, 'This page is not available on this deployment', { path: pathname });
     res.setHeader('cache-control', 'public, max-age=60');
     res.setHeader('content-security-policy', PAGE_CSP);
@@ -277,8 +284,8 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
   // in to the web app, and login must work before any credential exists.
   if (authPaths.has(pathname)) {
     if (!accountService) return fail(404, 'Accounts are not enabled on this deployment', { path: pathname });
-    // Throttle signup/login per client IP to blunt brute force and spam.
-    if ((pathname === '/v1/auth/signup' || pathname === '/v1/auth/login') && throttled(authLimiter, clientIp(req, config.trustProxyHops))) {
+    // Throttled per client IP to blunt brute force and spam.
+    if (guardedAuthPaths.has(pathname) && throttled(authLimiter, clientIp(req, config.trustProxyHops))) {
       return;
     }
     try {
@@ -292,10 +299,31 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
         res.setHeader('Set-Cookie', clearCookie(config));
         return ok(200, { signedOut: true });
       }
+      if (pathname === '/v1/me/export' || pathname === '/v1/me/delete') {
+        if (!memberData) return fail(404, 'Not available on this deployment', { path: pathname });
+        if (!identity) return fail(401, 'Not signed in');
+        const { user } = identity;
+        if (pathname === '/v1/me/export') {
+          if (throttled(writeLimiter, rlKey)) return;
+          audit({ actor: user.id, action: 'account.export' });
+          res.setHeader('Content-Disposition', 'attachment; filename="travel-club-data.json"');
+          return ok(200, await memberData.export(user), { principal: `user:${user.id}` });
+        }
+        const removed = await memberData.delete(user, (await readJsonBody(req)).password);
+        audit({ actor: user.id, action: 'account.delete' });
+        res.setHeader('Set-Cookie', clearCookie(config));
+        return ok(200, removed);
+      }
       const body = await readJsonBody(req);
-      const result = pathname === '/v1/auth/signup' ? await accountService.signup(body) : await accountService.login(body);
+      if (pathname === '/v1/auth/reset-request') return ok(202, await accountService.requestReset(body));
+      const [act, action] = {
+        '/v1/auth/signup': ['signup', 'account.signup'],
+        '/v1/auth/login': ['login', 'account.login'],
+        '/v1/auth/reset': ['resetPassword', 'account.password_reset']
+      }[pathname];
+      const result = await accountService[act](body);
       res.setHeader('Set-Cookie', sessionCookie(result.token, config));
-      audit({ actor: result.user.id, action: pathname === '/v1/auth/signup' ? 'account.signup' : 'account.login' });
+      audit({ actor: result.user.id, action });
       return ok(pathname === '/v1/auth/signup' ? 201 : 200, { user: result.user }, { principal: `user:${result.user.id}` });
     } catch (err) {
       const statusCode = err.statusCode || 500;
@@ -576,6 +604,8 @@ function serviceIndex(brand, now = Date.now()) {
     endpoints: {
       app: '/app',
       admin: '/admin',
+      privacy: '/privacy',
+      terms: '/terms',
       health: '/health',
       readiness: '/ready',
       metrics: '/metrics',
@@ -583,6 +613,7 @@ function serviceIndex(brand, now = Date.now()) {
       signup: '/v1/auth/signup',
       login: '/v1/auth/login',
       me: '/v1/me',
+      myData: '/v1/me/export',
       flights: `/v1/flights/search?from=LAX&to=JFK&date=${depart}`,
       flightsCalendar: `/v1/flights/calendar?from=LAX&to=JFK&date=${depart}&flex=3`,
       hotels: `/v1/hotels/search?city=Las%20Vegas&checkin=${checkin}&checkout=${checkout}`,
@@ -661,8 +692,8 @@ function trustManifest(brand) {
       },
       {
         id: 'data-protection',
-        promise: 'Passwords are hashed and never stored in the clear, and we do not sell your data.',
-        mechanism: 'scrypt with a per-user salt via node:crypto; card data is handled by the payment provider, never by us.'
+        promise: 'Passwords are hashed and never stored in the clear, we do not sell your data, and you can download or delete what we hold about you.',
+        mechanism: 'scrypt with a per-user salt via node:crypto; card data is handled by the payment provider, never by us. GET /v1/me/export returns a copy of a member\'s data and POST /v1/me/delete removes it; /privacy says what each kind is for.'
       }
     ]
   };

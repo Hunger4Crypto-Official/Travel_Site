@@ -60,6 +60,13 @@ export class LoyaltyLedger {
       .sort((a, b) => b.createdAt - a.createdAt);
   }
 
+  removeOwner(owner) {
+    const entries = this.list(owner);
+    for (const txn of entries) this.byId.delete(txn.id);
+    if (entries.length > 0) this.persist();
+    return entries.length;
+  }
+
   evictOldest() {
     let oldestId = null;
     let oldestAt = Infinity;

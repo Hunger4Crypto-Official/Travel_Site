@@ -60,8 +60,7 @@ Hotelbeds for hotels) is the merchant of record for the trip and carries ticketi
 bulk of PCI liability. For membership subscriptions the club itself is the seller and **Stripe**
 processes the payment: cards are entered on Stripe's page, never through or into our storage.
 
-- We store **no card numbers.** The only PII we hold is a member email and a `scrypt` password hash
-  (per-user salt, `node:crypto`); the hash never appears in any API response.
+- We store **no card numbers.** What we do store about members is listed in section 10.
 - Webhooks are always signature-verified (HMAC-SHA256 over the raw body with a timestamp tolerance).
 - Outbound webhook delivery for price alerts is off by default. When enabled it reaches public
   addresses only (checked again after DNS resolution), never follows a redirect, and needs `https`
@@ -112,8 +111,7 @@ set of real issues before any keys were deployed:
 
 A follow-up pass then closed the remaining residuals:
 
-- **Session revocation.** Sessions carry a per-user generation; logout (and, in future, a password
-  change) bumps it, invalidating every previously issued token, not just the current cookie.
+- **Session revocation.** Sessions carry a per-user generation; logout and a password reset bump it, invalidating every previously issued token, not just the current cookie.
 - **Non-blocking password hashing.** `scrypt` now runs asynchronously on the libuv thread pool, so a
   burst of signups/logins cannot pin the event loop (rate limiting is the first line; this is the
   second).
@@ -172,3 +170,29 @@ or written permission. Terms change: read them again before launch. Last reviewe
 | Wikivoyage | destination guides | CC BY-SA 4.0, attribution and link shown. Requests must name a contact (`OUTBOUND_USER_AGENT`). | On, cached and rate limited. |
 | Frankfurter | currency conversion | Open source, European Central Bank rates, no key. | Search prices: off until `CURRENCY_CONVERSION_ENABLED=true`. Loyalty points: asked only when a trip priced in another currency is booked. |
 | Nager.Date | public holidays | Open source, no key, no stated limit. | On, cached and rate limited. |
+
+## 10. Personal data we hold
+
+`/privacy` tells members the same in plain words. Change both, and `src/accounts/memberData.js`,
+whenever something new is stored about a person.
+
+| Data | Where | Ends |
+|---|---|---|
+| Email, `scrypt` password hash (per-user salt), tier, point balance, Stripe customer and subscription id | `accounts` table or `ACCOUNTS_FILE` | Account deletion |
+| Passenger names, contact email and phone, what was booked, prices, trip destination and dates | `orders` table or `ORDERS_FILE`, as plain text | Account deletion. Real bookings then stay without names and contact details, linked to nobody, for `ORDER_RETENTION_DAYS` (7 years) |
+| Copies of booking and payment answers, which can repeat names and contact details | `idempotency_keys` table or `IDEMPOTENCY_FILE` | About a day, or account deletion |
+| Points history | `loyalty_ledger` table or `LOYALTY_FILE` | Account deletion |
+| Price watches: search, target, webhook URL, push address | `ALERTS_FILE` | Removal, or account deletion |
+| Audit log: member id, action, time (no name or email) | `AUDIT_LOG_FILE` | The newest `AUDIT_LOG_MAX_ENTRIES` are kept, also after account deletion |
+| Trip briefings | The member's own browser | Sign-out |
+
+- **Access and deletion** are self-service under Account: `GET /v1/me/export` and `POST /v1/me/delete`,
+  which asks for the password and ends a paid membership first.
+- **Encryption at rest** is up to the deployment: encrypt the database volume, the data directory, and
+  backups.
+- **Password reset** needs an email account (`RESEND_API_KEY`, `EMAIL_FROM`). Until then it is refused
+  with a message, never silently dropped.
+- **For counsel, before launch:** `/privacy` and `/terms` are drafts and say so. They need the legal
+  name and address of the operator, a contact address (`CONTACT_EMAIL`), the legal grounds and
+  transfer terms for EU and UK visitors, the California disclosures if they apply, and a decision on
+  the 7 years. Remove the draft note in `public/privacy.html` and `public/terms.html` afterwards.

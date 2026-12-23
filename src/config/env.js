@@ -23,7 +23,8 @@ const integerSettings = [
   ['WRITE_RATE_LIMIT_CAPACITY', 60],
   ['ENRICHMENT_RATE_LIMIT_CAPACITY', 30],
   ['TRUST_PROXY_HOPS', 0],
-  ['AUDIT_LOG_MAX_ENTRIES', 5000]
+  ['AUDIT_LOG_MAX_ENTRIES', 5000],
+  ['ORDER_RETENTION_DAYS', 2557]
 ];
 
 export function loadConfig(env = process.env) {
@@ -103,6 +104,15 @@ export function loadConfig(env = process.env) {
     sessionSecret: env.SESSION_SECRET || null,
     sessionTtlMs: values.SESSION_TTL_MS,
     cookieSecure: env.COOKIE_SECURE === 'true' || nodeEnv === 'production',
+
+    // Email, only used for password resets. Off until both are set.
+    resendApiKey: env.RESEND_API_KEY || null,
+    emailFrom: env.EMAIL_FROM || null,
+    // Where members reach a person. Shown on the privacy and terms pages.
+    contactEmail: env.CONTACT_EMAIL || null,
+    // How long the record of a real booking is kept after its member deleted
+    // their account. The default is 7 years.
+    orderRetentionDays: values.ORDER_RETENTION_DAYS,
 
     // Managed booking (/v1/orders): aggregators are the merchant of record.
     bookingEnabled: env.BOOKING_ENABLED !== 'false',

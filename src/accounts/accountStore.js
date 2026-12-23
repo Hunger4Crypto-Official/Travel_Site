@@ -124,6 +124,15 @@ export class AccountStore {
     return updated;
   }
 
+  remove(id) {
+    const user = this.byId.get(id);
+    if (!user) return false;
+    this.byId.delete(id);
+    this.byEmail.delete(user.email);
+    this.persist();
+    return true;
+  }
+
   count() {
     return this.byId.size;
   }

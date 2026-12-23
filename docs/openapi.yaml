@@ -490,6 +490,73 @@ paths:
         '200': { description: The member profile (public shape). }
         '401': { description: Not signed in. }
         '404': { description: Accounts are not enabled on this deployment. }
+  /v1/auth/reset-request:
+    post:
+      security: []
+      summary: Email a link that sets a new password. Works for 30 minutes and once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '202': { description: Accepted. The answer is the same whether or not the address has an account. }
+        '400': { description: Invalid email. }
+        '429': { description: Too many requests from this address. }
+        '503': { description: 'This deployment does not send email. The message says whom to write to, when that is set.' }
+  /v1/auth/reset:
+    post:
+      security: []
+      summary: Set a new password with the token from the emailed link. Ends every session and starts a new one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string, minLength: 8 }
+      responses:
+        '200': { description: The member. A tc_session cookie is set. }
+        '400': { description: 'Weak password, or the link has expired or was already used.' }
+        '429': { description: Too many requests from this address. }
+  /v1/me/export:
+    get:
+      security: []
+      summary: Download everything stored about the signed-in member (profile, orders, points, price watches, activity).
+      responses:
+        '200': { description: 'The copy, as a JSON attachment.' }
+        '401': { description: Not signed in. }
+  /v1/me/delete:
+    post:
+      security: []
+      summary: Delete the signed-in member's account and data, after ending their subscription.
+      description: >-
+        The record of a real booking is kept without names and contact details,
+        linked to nobody, until ORDER_RETENTION_DAYS have passed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+      responses:
+        '200': { description: 'Deleted, with the number of `bookingsKept`. The session cookie is cleared.' }
+        '401': { description: Not signed in. }
+        '403': { description: Wrong password. Nothing was changed. }
+        '409': { description: A real booking is still being confirmed or cancelled. Nothing was deleted. }
+        '429': { description: Too many wrong passwords. }
+        '502': { description: The subscription could not be ended. Nothing was deleted. }
+        '503': { description: The payment provider is not connected. Nothing was deleted. }
   /v1/orders:
     get:
       security: []

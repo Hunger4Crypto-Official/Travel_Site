@@ -20,7 +20,9 @@ which invalidates sessions and in-flight offers on every restart.
 | `STRIPE_SECRET_KEY` | Stripe key for membership billing. Not needed yet: production refuses to charge until `docs/going-live.md` is done. |
 | `STRIPE_WEBHOOK_SECRET` | `whsec_...`; verifies incoming Stripe webhooks. Required next to a Stripe key: webhooks are the only thing that grants a tier. |
 | `STRIPE_PRICE_SILVER` / `STRIPE_PRICE_GOLD` | Stripe Price ids for the membership tiers. The amounts must match `src/accounts/membership.js`, which is what members are shown. |
-| `APP_URL` | Public address of the web app. Stripe sends members back to it after paying. |
+| `APP_URL` | Public address of the web app. Stripe sends members back to it after paying, and password reset emails link to it. |
+| `RESEND_API_KEY` / `EMAIL_FROM` | Sends password reset emails through Resend, from a domain verified there. Without them, members who forget their password are told that it cannot be reset here. |
+| `CONTACT_EMAIL` | Address shown on the privacy and terms pages. Without it those pages name nobody. |
 | `DUFFEL_TOKEN` | Flight booking credential (Duffel). Not needed yet: production refuses bookings until the adapter is finished. |
 | `HOTELBEDS_API_KEY` / `HOTELBEDS_SECRET` | Hotel content credentials. They enable hotel search; bookings stay refused, as above. |
 | `OPEN_METEO_API_KEY` | Paid Open-Meteo plan. Without it the concierge is off in production; see section 9 of `docs/compliance.md`. |
@@ -98,6 +100,9 @@ otherwise alerts are checked and notifications delivered N times.
 - Encrypt backups at rest and enforce a retention policy.
 - Regularly perform a TEST RESTORE into a scratch database and verify the data.
   A backup you have never restored is not a backup.
+- Backups still hold the data of members who deleted their account. Keep them no longer than you
+  need, and after a restore delete those accounts again: the audit log lists each one as
+  `account.delete`.
 - Persist the `postgres-data` volume; never store the only copy on ephemeral
   container storage.
 

@@ -16,9 +16,17 @@ const DECOY_HASH = await hashPassword('decoy-account-benchmark-value');
 // Public results never carry the password hash: publicUser() is the only shape
 // that leaves this service toward a response.
 export class AccountService {
-  constructor({ store, sessions, loginLimiter = null }) {
+  constructor({ store, sessions, loginLimiter = null, resetTokens = null, resetLimiter = null, mailer = null, appUrl = null, contactEmail = null, logger = null }) {
     this.store = store;
     this.sessions = sessions;
+    // Password reset by email. Without all three of these it is refused, see
+    // requestReset.
+    this.resetTokens = resetTokens;
+    this.mailer = mailer;
+    this.appUrl = appUrl;
+    this.resetLimiter = resetLimiter;
+    this.contactEmail = contactEmail;
+    this.logger = logger;
     // Counts wrong passwords per email address, whichever addresses they come
     // from. The per-IP limit in the router cannot see a distributed attempt.
     this.loginLimiter = loginLimiter;
@@ -33,6 +41,21 @@ export class AccountService {
 
   async login(input = {}) {
     const email = normalizeEmail(input.email);
+    const user = await this.checkPassword(email, input.password);
+    if (!user) throw unauthorized('Invalid email or password');
+    return { user: publicUser(user), token: this.sessions.issue(user.id, user.tokenGeneration) };
+  }
+
+  // For steps that a signed-in member has to confirm.
+  async confirmPassword(user, password) {
+    if (await this.checkPassword(user.email, password)) return;
+    const err = new Error('That is not your password. Nothing was changed.');
+    err.statusCode = 403;
+    throw err;
+  }
+
+  // The member with this email and password, or null.
+  async checkPassword(email, password) {
     // Taken before the password is checked, so parallel guesses all count, and
     // given back on success. An unknown address is limited just the same, so the
     // limit does not reveal which ones are registered.
@@ -45,12 +68,51 @@ export class AccountService {
     const user = await this.store.findByEmail(email);
     // Always verify against a real hash (the decoy when the user is absent) so
     // both branches do equal scrypt work and cannot be timed apart.
-    const passwordOk = await verifyPassword(input.password ?? '', user ? user.passwordHash : DECOY_HASH);
-    if (!user || !passwordOk) {
-      throw unauthorized('Invalid email or password');
-    }
+    const passwordOk = await verifyPassword(password ?? '', user ? user.passwordHash : DECOY_HASH);
+    if (!user || !passwordOk) return null;
     this.loginLimiter?.reset(email);
-    return { user: publicUser(user), token: this.sessions.issue(user.id, user.tokenGeneration) };
+    return user;
+  }
+
+  // Emails a link that sets a new password. The answer is the same whether or not
+  // the address has an account. Where no email can be sent it says so, instead of
+  // leaving the member to wait for a message that never comes.
+  async requestReset(input = {}) {
+    if (!this.mailer || !this.resetTokens || !this.appUrl) {
+      const err = new Error(`Passwords cannot be reset here yet, because this site does not send email.${this.contactEmail ? ` Please write to ${this.contactEmail}.` : ''}`);
+      err.statusCode = 503;
+      err.expose = true;
+      throw err;
+    }
+    const email = normalizeEmail(input.email);
+    const accepted = { accepted: true };
+    if (this.resetLimiter && !this.resetLimiter.consume(email)) return accepted;
+    const user = await this.store.findByEmail(email);
+    if (user) {
+      const link = `${this.appUrl}/app#account?mode=reset&token=${this.resetTokens.issue(user.id, user.tokenGeneration)}`;
+      // Not awaited: the time it takes would tell that the account exists.
+      this.mailer.send({
+        to: email,
+        subject: 'Set a new password for THE Travel Club',
+        text: `Somebody asked for a new password for this address at THE Travel Club.\n\nSet one here within 30 minutes:\n${link}\n\nIf it was not you, ignore this message. Your password stays as it is.\n`
+      }).catch((err) => this.logger?.warn('Password reset email could not be sent', { userId: user.id, error: err.message }));
+    }
+    return accepted;
+  }
+
+  // Sets the new password, ends every session, and signs the member in.
+  async resetPassword(input = {}) {
+    const claim = this.resetTokens?.verify(input.token) ?? null;
+    const user = claim ? await this.store.get(claim.userId) : null;
+    if (!user || (user.tokenGeneration ?? 0) !== claim.gen) {
+      throw badRequest('This link has expired or was already used. Please ask for a new one.');
+    }
+    const updated = await this.store.update(user.id, {
+      passwordHash: await hashPassword(input.password),
+      tokenGeneration: (user.tokenGeneration ?? 0) + 1
+    });
+    this.loginLimiter?.reset(user.email);
+    return { user: publicUser(updated), token: this.sessions.issue(updated.id, updated.tokenGeneration) };
   }
 
   // Resolve a raw session token to the full internal user record (carries the

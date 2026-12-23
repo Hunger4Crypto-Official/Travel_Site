@@ -42,6 +42,11 @@ export function productionReadiness(config) {
     issues.push('STRIPE_WEBHOOK_SECRET must be set when Stripe billing is live');
   }
 
+  // Half a setup would leave members waiting for an email that is never sent.
+  if (Boolean(config.resendApiKey) !== Boolean(config.emailFrom) || (config.resendApiKey && !config.appUrl)) {
+    issues.push('RESEND_API_KEY, EMAIL_FROM, and APP_URL must be set together');
+  }
+
   if (config.allowedOrigins.includes('*') && config.accountsEnabled) {
     issues.push('ALLOWED_ORIGINS must not be a wildcard when cookie sessions are enabled (CSRF risk)');
   }

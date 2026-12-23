@@ -39,6 +39,8 @@ const CACHE_MAX_ENTRIES = 1000;
 const GEOCODE_TTL_MS = 7 * 86400000; // cities do not move
 const FORECAST_TTL_MS = 3600000; // the source updates about hourly
 const MAX_CITY_LENGTH = 120;
+// Enough to tell the towns that share a name apart.
+const MAX_MATCHES = 8;
 const MIN_FORECAST_DAYS = 1;
 const MAX_FORECAST_DAYS = 10;
 const DAILY_FIELDS = 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max';
@@ -161,22 +163,26 @@ export function createWeather({
   const client = typeof fetchJson === 'function' ? fetchJson : null;
   const active = enabled === true && client !== null;
 
-  // Resolve a city name to coordinates via the Open-Meteo geocoder.
+  // Resolve a city name to coordinates via the Open-Meteo geocoder. Many places
+  // share a name: `others` lists the rest, and passing the id of one as `place`
+  // picks it instead of the best known.
   // Returns null when the enricher is disabled OR when the destination is
   // simply unknown (an unknown destination is not an error). Throws a
   // 400-style Error on bad input and a 502-style Error on upstream problems.
-  async function geocode(city) {
+  async function geocode(city, { place = null } = {}) {
     if (!active) return null;
 
     const query = normalizeCity(city);
-    return cache.remember(`geocode:${query.toLowerCase()}`, () => fetchGeocode(query), GEOCODE_TTL_MS);
+    const matches = await cache.remember(`geocode:${query.toLowerCase()}`, () => fetchGeocode(query), GEOCODE_TTL_MS);
+    const chosen = place === null ? matches[0] : matches.find((match) => match.id === place);
+    return chosen ? { ...chosen, others: matches.filter((match) => match !== chosen) } : null;
   }
 
   async function fetchGeocode(query) {
     let payload;
     try {
       payload = await client(
-        `${geocodeBase}?name=${encodeURIComponent(query)}&count=1&language=en&format=json${keyParam}`,
+        `${geocodeBase}?name=${encodeURIComponent(query)}&count=${MAX_MATCHES}&language=en&format=json${keyParam}`,
         { timeoutMs, headers: { accept: 'application/json' } }
       );
     } catch (err) {
@@ -188,19 +194,23 @@ export function createWeather({
     }
 
     const results = payload.results;
-    if (!Array.isArray(results) || results.length === 0) {
-      return null;
-    }
+    if (!Array.isArray(results) || results.length === 0) return [];
+    const matches = results.map((match) => normalizeMatch(match, query)).filter(Boolean);
+    if (matches.length === 0) throw badGateway('Destination lookup response was malformed.');
+    // Two entries that read the same would leave the traveler nothing to choose by.
+    const label = ({ name, region, country }) => [name, region, country].join('|');
+    return matches.filter((match, index) => matches.findIndex((other) => label(other) === label(match)) === index);
+  }
 
-    const match = results[0];
-    const latitude = Number(match.latitude);
-    const longitude = Number(match.longitude);
-    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-      throw badGateway('Destination lookup response was malformed.');
-    }
+  function normalizeMatch(match, query) {
+    const latitude = Number(match?.latitude);
+    const longitude = Number(match?.longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
 
     return {
+      id: Number.isInteger(match.id) ? String(match.id) : null,
       name: typeof match.name === 'string' ? match.name : query,
+      region: typeof match.admin1 === 'string' ? match.admin1 : null,
       country: typeof match.country === 'string' ? match.country : null,
       countryCode:
         typeof match.country_code === 'string' && match.country_code.length === 2

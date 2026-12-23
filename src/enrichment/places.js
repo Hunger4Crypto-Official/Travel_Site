@@ -136,10 +136,15 @@ function normalizePlace(element, category) {
     kind,
     latitude,
     longitude,
-    website: typeof tags.website === 'string' ? tags.website : null,
+    website: webLink(tags.website),
     openingHours: typeof tags.opening_hours === 'string' ? tags.opening_hours : null,
     mapUrl: `https://www.openstreetmap.org/${element.type}/${element.id}`
   };
+}
+
+// Anybody can edit the map, so only a plain web address is passed on.
+function webLink(value) {
+  return typeof value === 'string' && /^https?:\/\/[^/]/i.test(value) ? value : null;
 }
 
 // Factory. `fetchJson` is injected so tests never touch the network; it must

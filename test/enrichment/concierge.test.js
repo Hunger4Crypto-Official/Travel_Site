@@ -136,12 +136,15 @@ test('full briefing: all four sections ok, upstream attribution used verbatim', 
   // Destination echoes the raw query plus the geocoded facts.
   assert.deepEqual(briefing.destination, {
     query: '  vienna  ',
+    id: null,
     name: 'Vienna',
+    region: null,
     country: 'Austria',
     countryCode: 'AT',
     latitude: 48.21,
     longitude: 16.37,
-    timezone: 'Europe/Vienna'
+    timezone: 'Europe/Vienna',
+    alternatives: []
   });
 
   assert.deepEqual(briefing.sections.weather, { status: 'ok', data: forecastData });
@@ -161,7 +164,7 @@ test('full briefing: all four sections ok, upstream attribution used verbatim', 
 
   // Each source was called with the values the contract promises.
   assert.equal(weather.geocodeCalls[0], '  vienna  ');
-  assert.deepEqual(weather.forecastCalls[0], { latitude: 48.21, longitude: 16.37, options: undefined });
+  assert.deepEqual(weather.forecastCalls[0], { latitude: 48.21, longitude: 16.37, options: {} });
   assert.deepEqual(places.calls[0], { latitude: 48.21, longitude: 16.37, options: { category: 'eat' } });
   assert.deepEqual(guides.calls[0], 'Vienna');
   assert.deepEqual(holidays.calls[0], { countryCode: 'AT', year: 2026 });
@@ -384,4 +387,23 @@ test('a next year that is not published yet does not hide what is left of this o
   assert.deepEqual((await holidaysOn('2026-12-23T10:00:00Z', { result })).dates, ['2026-12-25']);
   // Nothing ahead at all is an empty section, not an empty card.
   assert.deepEqual((await holidaysOn('2026-12-26T10:00:00Z', { result })).section, { status: 'empty', data: null });
+});
+
+test('with the dates of a trip, the briefing looks further ahead and flags holidays during the stay', async () => {
+  const stay = { from: '2027-12-24', to: '2028-01-02' };
+  const lookup = async (result) => {
+    const weather = fakeWeather({ geocodeResult: sampleGeo({ countryCode: 'PT', region: 'Lisboa', others: [{ id: '7', name: 'Lisbon', region: 'Ohio', country: 'United States', latitude: 1 }, { id: null, name: 'x' }] }) });
+    const concierge = createConcierge({ weather, holidays: fakeHolidays({ result }), now: () => Date.parse('2026-12-23T10:00:00Z') });
+    return { weather, briefing: await concierge.lookup('Lisbon', { stay }) };
+  };
+  const { weather, briefing } = await lookup((_country, year) => ({ year, holidays: portugal(year) }));
+  assert.deepEqual(weather.forecastCalls[0].options, { days: 10 });
+  assert.deepEqual(briefing.stay, stay);
+  assert.deepEqual(briefing.sections.holidays.data.duringStay.map((holiday) => holiday.date), ['2027-12-25', '2028-01-01']);
+  assert.equal(briefing.destination.region, 'Lisboa');
+  assert.deepEqual(briefing.destination.alternatives, [{ id: '7', name: 'Lisbon', region: 'Ohio', country: 'United States' }]);
+
+  // A year that cannot be looked up is unknown, which is not the same as none.
+  const unknown = await lookup((_country, year) => { if (year === 2028) throw new Error('404'); return { year, holidays: portugal(year) }; });
+  assert.equal(unknown.briefing.sections.holidays.data.duringStay, null);
 });

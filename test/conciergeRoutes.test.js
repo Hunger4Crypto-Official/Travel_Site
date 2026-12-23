@@ -205,3 +205,34 @@ test('the service worker may fetch from this origin, or it could never install',
     assert.doesNotMatch((await fetch(`${base}/icon.svg`)).headers.get('content-security-policy'), /connect-src/);
   }, { assets });
 });
+
+test('trip dates and a chosen place reach the briefing, and nonsense in them is a 400', async () => {
+  const town = (id, admin1) => ({ id, name: 'Springfield', admin1, country: 'United States', country_code: 'US', latitude: id, longitude: 1 });
+  await withServer(makeConcierge({ overrides: { geocode: () => ({ results: [town(1, 'Missouri'), town(2, 'Illinois')] }) } }), async (base) => {
+    const ask = (rest) => fetch(`${base}/v1/concierge?city=Springfield${rest}`);
+    const { data } = await (await ask('&place=2&from=2027-01-02&to=2027-01-05')).json();
+    assert.equal(data.destination.region, 'Illinois');
+    assert.equal(data.destination.alternatives[0].region, 'Missouri');
+    assert.deepEqual(data.stay, { from: '2027-01-02', to: '2027-01-05' });
+    assert.ok(Array.isArray(data.sections.holidays.data.duringStay));
+    assert.deepEqual((await (await ask('&from=2027-01-02')).json()).data.stay, { from: '2027-01-02', to: '2027-01-02' });
+    for (const bad of ['&place=../x', '&from=soon', '&from=2027-01-05&to=2027-01-02', '&from=2027-01-01&to=2029-01-01']) assert.equal((await ask(bad)).status, 400, bad);
+    assert.equal((await ask('&place=99')).status, 404);
+  });
+});
+
+test('a followed provider link is reported to the engine, within the write limit', async () => {
+  const clicks = [];
+  const engine = { recordClick: (body) => { clicks.push(body); return { recorded: true }; } };
+  let left = 1;
+  const writeLimiter = { consume: (key) => { assert.match(key, /^click:/); left -= 1; return left >= 0; }, retryAfterSeconds: () => 1 };
+  const server = createServer((req, res) => handleRequest(req, res, { engine, brand, logger, writeLimiter, config: { allowedOrigins: ['*'], requireApiKey: false, apiKeys: [], trustProxyHops: 0 } }));
+  server.listen(0);
+  await once(server, 'listening');
+  try {
+    const click = () => fetch(`http://127.0.0.1:${server.address().port}/v1/clicks`, { method: 'POST', body: '{"type":"flights","provider":"p"}' });
+    assert.equal((await click()).status, 200);
+    assert.equal((await click()).status, 429);
+    assert.deepEqual(clicks, [{ type: 'flights', provider: 'p' }]);
+  } finally { server.close(); await once(server, 'close'); }
+});

@@ -107,19 +107,22 @@ test('geocode returns a normalized match and calls the right URL', async () => {
   const result = await enricher.geocode('  New Paris  ');
 
   assert.deepEqual(result, {
+    id: '2988507',
     name: 'Paris',
+    region: null,
     country: 'France',
     countryCode: 'FR',
     latitude: 48.85341,
     longitude: 2.3488,
-    timezone: 'Europe/Paris'
+    timezone: 'Europe/Paris',
+    others: []
   });
 
   // The city was trimmed and URL-encoded, and the injected options were used.
   assert.equal(fetchJson.calls.length, 1);
   assert.equal(
     fetchJson.calls[0].url,
-    'https://geocoding-api.open-meteo.com/v1/search?name=New%20Paris&count=1&language=en&format=json'
+    'https://geocoding-api.open-meteo.com/v1/search?name=New%20Paris&count=8&language=en&format=json'
   );
   assert.equal(fetchJson.calls[0].options.timeoutMs, 1234);
   assert.deepEqual(fetchJson.calls[0].options.headers, { accept: 'application/json' });
@@ -136,12 +139,15 @@ test('geocode falls back safely when optional fields are missing or junk', async
   const result = await enricher.geocode(' Springfield ');
 
   assert.deepEqual(result, {
+    id: null,
     name: 'Springfield',
+    region: null,
     country: null,
     countryCode: null,
     latitude: 1.5,
     longitude: -2.5,
-    timezone: null
+    timezone: null,
+    others: []
   });
   // Default timeout applies when none is injected.
   assert.equal(fetchJson.calls[0].options.timeoutMs, 5000);
@@ -490,4 +496,18 @@ test('a paid key uses the customer hosts, and custom URLs replace either', async
     await ask({ geocodingUrl: 'https://g.example/v1/search', forecastUrl: 'https://w.example/v1/forecast' }),
     [['g.example', null], ['w.example', null]]
   );
+});
+
+test('geocode offers the other places of that name, and picks one by id without asking again', async () => {
+  const springfield = (id, admin1, extra = {}) => ({ id, name: 'Springfield', admin1, country: 'United States', country_code: 'US', latitude: id, longitude: 1, ...extra });
+  const fetchJson = fakeFetchJson({ results: [springfield(1, 'Missouri'), springfield(2, 'Illinois'), springfield(3, 'Illinois'), springfield(4, 'Ohio', { latitude: 'x' })] });
+  const enricher = createWeather({ fetchJson, enabled: true });
+  const best = await enricher.geocode('Springfield');
+  assert.equal(best.region, 'Missouri');
+  assert.deepEqual(best.others.map((other) => other.id), ['2'], 'no unusable entry, and none that reads the same');
+  const picked = await enricher.geocode('springfield', { place: '2' });
+  assert.equal(picked.region, 'Illinois');
+  assert.deepEqual(picked.others.map((other) => other.id), ['1']);
+  assert.equal(await enricher.geocode('Springfield', { place: '99' }), null);
+  assert.equal(fetchJson.calls.length, 1);
 });

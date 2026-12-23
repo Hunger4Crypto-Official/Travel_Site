@@ -1,7 +1,9 @@
 name: CI
 
+# A branch is checked once it has a pull request, not a second time for the push.
 on:
   push:
+    branches: [main]
   pull_request:
 
 # The jobs only read the repository.

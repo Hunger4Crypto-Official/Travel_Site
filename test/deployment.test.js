@@ -56,8 +56,9 @@ test('the image, CI, and package.json agree on Node.js, and the image is pinned'
   for (const [, version] of ci.matchAll(/node-version: (\d+)/g)) assert.equal(version, major);
 });
 
-test('CI only reads the repository, and no step ignores a failure', () => {
+test('CI runs once per change, only reads the repository, and ignores no failure', () => {
   const ci = read('.github/workflows/ci.yml');
+  assert.match(ci, /^on:\n {2}push:\n {4}branches: \[main\]\n {2}pull_request:\n/m);
   assert.match(ci, /^permissions:\n {2}contents: read\n\n/m);
   assert.doesNotMatch(ci, /\|\| true|continue-on-error/);
   assert.match(ci, /run: npm audit --omit=dev$/m);

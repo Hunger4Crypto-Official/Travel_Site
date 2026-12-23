@@ -55,7 +55,7 @@ export function dedupeOffers(offers) {
     const [primary, ...rest] = sorted;
     merged.push({
       ...primary,
-      alternatives: rest.map((o) => ({ provider: o.provider, offerId: o.id, price: o.price, deepLink: o.deepLink || null }))
+      alternatives: rest.map((o) => ({ provider: o.provider, offerId: o.id, price: o.price, deepLink: o.deepLink || null, affiliate: o.affiliate || null, freshness: o.freshness }))
     });
   }
 

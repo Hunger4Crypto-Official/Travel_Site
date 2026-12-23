@@ -1,5 +1,6 @@
 import { BaseProvider } from './baseProvider.js';
 import { normalizeOffer } from '../engine/normalizers.js';
+import { partySize } from '../engine/queryValidation.js';
 import { fetchJson } from '../utils/httpClient.js';
 
 const DEFAULT_BASE_URL = 'https://booking-com15.p.rapidapi.com';
@@ -88,7 +89,9 @@ export class BookingComProvider extends BaseProvider {
     const params = new URLSearchParams({
       dest_id: destination.destId,
       search_type: destination.searchType,
-      adults: String(clampInt(query.adults, 1, 8, 1)),
+      // The search wants the age of every child, which we do not ask for, so
+      // children are priced as adults (see toOffer).
+      adults: String(clampInt(partySize(query), 1, 8, 1)),
       room_qty: String(clampInt(query.rooms, 1, 8, 1)),
       page_number: '1',
       currency_code: this.currency,
@@ -128,13 +131,15 @@ export class BookingComProvider extends BaseProvider {
       type: 'hotels',
       provider: this.name,
       id: `booking-com-${hotel.hotel_id || property.id}`,
-      // All-in = gross price + charges Booking lists as excluded from it.
-      price: { amount: gross, base: gross, fees, total: gross + (fees || 0), currency, estimated: false },
+      // All-in = gross price + charges Booking lists as excluded from it. With
+      // children it is an estimate, because they were priced as adults.
+      price: { amount: gross, base: gross, fees, total: gross + (fees || 0), currency, estimated: Number(query.children) > 0 },
       freshness: 'live',
       title: property.name,
       deepLink: bookingDeepLink(property, {
         checkin: query.checkin ?? property.checkinDate,
-        checkout: query.checkout ?? property.checkoutDate
+        checkout: query.checkout ?? property.checkoutDate,
+        adults: query.adults, children: query.children, rooms: query.rooms
       }, this.affiliateId),
       affiliateId: this.affiliateId,
       details: {
@@ -177,6 +182,11 @@ function buildBookingSearchUrl(property, stay) {
   const params = new URLSearchParams({ ss: property.name });
   if (stay.checkin) params.set('checkin', String(stay.checkin));
   if (stay.checkout) params.set('checkout', String(stay.checkout));
+  if (stay.adults > 1 || stay.children > 0) {
+    params.set('group_adults', String(stay.adults ?? 1));
+    params.set('group_children', String(stay.children ?? 0));
+  }
+  if (stay.rooms > 1) params.set('no_rooms', String(stay.rooms));
   return `https://www.booking.com/searchresults.html?${params.toString()}`;
 }
 

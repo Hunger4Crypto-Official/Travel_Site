@@ -357,3 +357,26 @@ test('a booking that cannot be recorded leaves a pending order and the details t
   );
   assert.equal(store.list('user:1')[0].status, 'pending');
 });
+
+test('an estimated price is never booked for real, but a demo may use one', async () => {
+  const estimated = offer({ price: { total: 200, currency: 'USD', estimated: true } });
+  const live = new BookingService({ store: new OrderStore(), adapters: [{ ...fakeAdapter({ live: true }), env: 'production', productionReady: true }], production: true });
+  assert.equal(live.modeFor('flights', estimated), null);
+  assert.equal(live.modeFor('flights', offer()), 'live');
+  const request = { type: 'flights', offer: estimated, passengers: goodPax, contact: goodContact };
+  await assert.rejects(() => live.createOrder(request, { principal: 'user:1' }), (err) => err.statusCode === 400 && /estimate/.test(err.message));
+  const demo = new BookingService({ store: new OrderStore(), adapters: [fakeAdapter()] });
+  assert.equal((await demo.createOrder(request, { principal: 'user:1' })).status, 'confirmed');
+});
+
+test('an order remembers where and when the trip goes, with airports turned into cities', async () => {
+  const { service } = makeService([fakeAdapter(), fakeAdapter({ supports: 'hotels' })]);
+  const book = async (type, trip) => (await service.createOrder({ type, offer: offer({ type }), passengers: goodPax, contact: goodContact, trip }, { principal: 'user:1' })).trip;
+  assert.deepEqual(await book('flights', { destination: 'jfk', start: '2027-05-01', end: '2027-05-08' }), { destination: 'New York', start: '2027-05-01', end: '2027-05-08' });
+  assert.deepEqual(await book('flights', { destination: 'XQZ', start: '2027-05-01' }), { destination: 'XQZ', start: '2027-05-01', end: null });
+  assert.deepEqual(await book('hotels', { destination: ' Lisbon ' }), { destination: 'Lisbon', start: null, end: null });
+  assert.equal(await book('hotels', undefined), null);
+  for (const bad of [{}, { destination: 'x'.repeat(121) }, { destination: 'a\u0000' }, { destination: 'Lisbon', start: 'soon' }, { destination: 'Lisbon', end: 20270501 }]) {
+    await assert.rejects(() => book('hotels', bad), (err) => err.statusCode === 400 && /^trip\./.test(err.message), JSON.stringify(bad));
+  }
+});

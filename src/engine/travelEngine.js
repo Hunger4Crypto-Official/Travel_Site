@@ -416,6 +416,19 @@ export class TravelEngine {
     }
   }
 
+  // Counts and logs that somebody followed an offer to the site that sells it.
+  // Both values come from a fixed list, so a caller cannot invent counters, and
+  // nothing says who it was.
+  recordClick({ type, provider } = {}) {
+    const known = this.providers.find((candidate) => candidate.name === provider);
+    if (!known || !['flights', 'hotels', 'cars'].includes(type) || !known.supports(type)) {
+      throw httpError(400, 'Expected the type and provider of a search offer', { fields: ['type', 'provider'] });
+    }
+    this.metrics.increment('offer.click', { provider, type });
+    this.logger?.info('Provider link opened', { provider, type });
+    return { recorded: true };
+  }
+
   // Convert every offer's price into the configured base currency so that
   // ranking-by-price compares like for like across providers. On any failure
   // the original prices are kept unchanged.
@@ -669,7 +682,7 @@ function buildMessage(type, rankedCount, summary, { attempted, errored }) {
   }
 
   if (!summary.sameCurrency) {
-    return { message: 'Offers span multiple currencies; enable currency conversion (CURRENCY_CONVERSION_ENABLED) for a directly comparable lowest price.' };
+    return { message: 'These offers are in multiple currencies, so the lowest price cannot be compared directly.' };
   }
 
   const notes = [];

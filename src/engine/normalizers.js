@@ -53,13 +53,18 @@ export function normalizeOffer({
     provider,
     title,
     price: normalizePrice(price, currency),
-    deepLink: deepLink || null,
+    deepLink: secureLink(deepLink),
     affiliate: affiliateId ? { id: affiliateId } : null,
     details,
     score: score ?? null,
     freshness,
     fetchedAt: new Date().toISOString()
   };
+}
+
+// Travelers type card details behind this link, so only https is passed on.
+function secureLink(link) {
+  return typeof link === 'string' && /^https:\/\/[^/]/i.test(link) ? link : null;
 }
 
 // The number offers are compared on.

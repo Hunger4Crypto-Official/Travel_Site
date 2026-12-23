@@ -1,5 +1,6 @@
 import { BaseProvider } from './baseProvider.js';
 import { normalizeOffer } from '../engine/normalizers.js';
+import { partySize } from '../engine/queryValidation.js';
 import { fetchJson } from '../utils/httpClient.js';
 
 const DEFAULT_BASE_URL = 'https://api.travelpayouts.com';
@@ -67,17 +68,19 @@ export class TravelpayoutsProvider extends BaseProvider {
       throw new Error(`Travelpayouts error: ${payload.error || 'request rejected'}`);
     }
     const data = Array.isArray(payload?.data) ? payload.data : [];
-    return data.map((entry, index) => this.toOffer(entry, index));
+    return data.map((entry, index) => this.toOffer(entry, index, partySize(query)));
   }
 
-  toOffer(entry, index) {
+  toOffer(entry, index, party = 1) {
+    // The source caches fares for one passenger. The others are assumed to pay the same.
+    const total = Math.round(Number(entry.price) * party * 100) / 100;
     const currency = (entry.currency || this.currency || 'USD').toUpperCase();
     return normalizeOffer({
       type: 'flights',
       provider: this.name,
       id: `travelpayouts-${entry.origin}-${entry.destination}-${entry.departure_at || index}`,
       // Cached fare from Aviasales search history, not a verified all-in total.
-      price: { amount: Number(entry.price), total: Number(entry.price), currency, estimated: true },
+      price: { amount: total, total, currency, estimated: true },
       freshness: 'cached',
       title: `${entry.origin} → ${entry.destination}${entry.airline ? ` (${entry.airline})` : ''}`,
       deepLink: aviasalesDeepLink(entry.link, this.marker),
@@ -98,11 +101,11 @@ export class TravelpayoutsProvider extends BaseProvider {
 }
 
 // Builds the Aviasales booking handoff URL from the cached entry's relative
-// link, appending the affiliate marker as ?marker=... when configured. The
-// relative link carries no query string, so a plain `?marker=` is always safe.
+// link, appending the affiliate marker when configured. The link usually carries
+// a query string of its own (?t=...).
 // Exported so the URL shape is directly testable.
 export function aviasalesDeepLink(link, marker) {
   if (!link) return null;
   const url = `https://www.aviasales.com${link}`;
-  return marker ? `${url}?marker=${encodeURIComponent(marker)}` : url;
+  return marker ? `${url}${url.includes('?') ? '&' : '?'}marker=${encodeURIComponent(marker)}` : url;
 }

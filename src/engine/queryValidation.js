@@ -27,6 +27,11 @@ const integerRanges = { limit: [1, 50], adults: [1, 8], children: [0, 8], rooms:
 // What a search means when these are left out.
 export const searchDefaults = Object.freeze({ adults: '1', children: '0', rooms: '1', cabin: 'economy' });
 
+// Everyone a search is for.
+export function partySize(query = {}) {
+  return Number(query.adults ?? searchDefaults.adults) + Number(query.children ?? searchDefaults.children);
+}
+
 const cityCodeFields = new Set(['cityCode']);
 const dateFields = new Set(['date', 'returnDate', 'checkin', 'checkout', 'dropoff']);
 
@@ -99,6 +104,15 @@ export function validateQuery(type, query = {}, { maxQueryLength = 120, maxParam
   if (normalized.checkin && normalized.checkout && normalized.checkout <= normalized.checkin) {
     throwBadRequest('checkout must be after checkin', { type, fields: ['checkin', 'checkout'] });
   }
+  for (const end of ['returnDate', 'dropoff']) {
+    if (normalized.date && normalized[end] && normalized[end] < normalized.date) {
+      throwBadRequest(`${end} must not be before date`, { type, fields: ['date', end] });
+    }
+  }
+
+  if (partySize(normalized) > integerRanges.adults[1]) {
+    throwBadRequest(`Too many travelers. Expected at most ${integerRanges.adults[1]} adults and children together`, { type, fields: ['adults', 'children'] });
+  }
 
   return normalized;
 }
@@ -139,8 +153,8 @@ function validateAirportCode(field, value, type) {
   }
 }
 
-function isIsoDate(value) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+export function isIsoDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }

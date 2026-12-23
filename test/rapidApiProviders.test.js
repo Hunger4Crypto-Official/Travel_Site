@@ -495,3 +495,19 @@ test('BookingComProvider omits stay dates from the deep link when none are known
     .search('hotels', { city: 'Las Vegas' }); // no checkin/checkout, and property has no dates
   assert.equal(offers[0].deepLink, 'https://www.booking.com/searchresults.html?ss=Edge+Inn');
 });
+
+test('a family is priced as adults, marked as an estimate, and kept in the provider link', async () => {
+  const flightFetch = skyFetch();
+  const [flight] = await new SkyScrapperProvider({ apiKey: 'k', fetchImpl: flightFetch })
+    .search('flights', { from: 'LAX', to: 'JFK', date: '2026-07-01', returnDate: '2026-07-08', adults: '2', children: '1' });
+  assert.match(flightFetch.calls.at(-1).url, /[?&]adults=3(&|$)/);
+  assert.equal(flight.price.estimated, true);
+  assert.equal(flight.deepLink, 'https://www.skyscanner.net/transport/flights/lax/jfk/260701/260708/?adultsv2=3');
+
+  const hotelFetch = bookingFetch();
+  const [hotel] = await new BookingComProvider({ apiKey: 'k', fetchImpl: hotelFetch })
+    .search('hotels', { city: 'Las Vegas', checkin: '2026-07-01', checkout: '2026-07-05', adults: '2', children: '1', rooms: '2' });
+  assert.match(hotelFetch.calls.at(-1).url, /[?&]adults=3(&|$)/);
+  assert.equal(hotel.price.estimated, true);
+  assert.match(hotel.deepLink, /group_adults=2&group_children=1&no_rooms=2$/);
+});

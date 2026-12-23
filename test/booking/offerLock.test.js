@@ -48,3 +48,10 @@ test('the lock covers the supplier rate, and no value can pose as two fields', (
   joined.lock = o.lock;
   assert.equal(verifyOfferLock(SECRET, joined), false);
 });
+
+test('an estimate cannot be passed off as a verified price', () => {
+  const estimate = { type: 'hotels', id: 'h1', price: { total: 90, currency: 'USD', estimated: true } };
+  estimate.lock = lockOffer(SECRET, estimate);
+  assert.equal(verifyOfferLock(SECRET, estimate), true);
+  assert.equal(verifyOfferLock(SECRET, { ...estimate, price: { ...estimate.price, estimated: false } }), false);
+});

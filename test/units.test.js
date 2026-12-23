@@ -192,9 +192,12 @@ test('normalizeOffer fills defaults and an id when none is given', () => {
   assert.equal(offer.affiliate, null);
   assert.equal(offer.score, null);
 
-  const full = normalizeOffer({ type: 'flights', provider: 'p', id: 'x', price: 1, title: 't', deepLink: 'http://l', affiliateId: 'aff', score: 5 });
+  const full = normalizeOffer({ type: 'flights', provider: 'p', id: 'x', price: 1, title: 't', deepLink: 'https://l', affiliateId: 'aff', score: 5 });
   assert.deepEqual(full.affiliate, { id: 'aff' });
-  assert.equal(full.deepLink, 'http://l');
+  assert.equal(full.deepLink, 'https://l');
+  for (const deepLink of ['http://l', 'javascript:alert(1)', '//l', 7]) {
+    assert.equal(normalizeOffer({ type: 'flights', provider: 'p', price: 1, deepLink }).deepLink, null);
+  }
 });
 
 // ---- ranking ---------------------------------------------------------------

@@ -5,6 +5,7 @@ import { lockOffer } from '../booking/offerLock.js';
 import { bodyFingerprint, idempotencyKey } from '../utils/idempotencyStore.js';
 import { toPrometheus } from '../observability/prometheus.js';
 import { CATEGORIES as PLACE_CATEGORIES } from '../enrichment/places.js';
+import { isIsoDate } from '../engine/queryValidation.js';
 
 const SOURCE = 'the-travel-club';
 const SESSION_COOKIE = 'tc_session';
@@ -12,12 +13,14 @@ const MAX_IDEMPOTENCY_KEY_LENGTH = 200;
 // Longer than any supplier call: a keyed request still open after this was cut
 // off, for example by a restart, and will never report back.
 const STALE_REQUEST_MS = 120000;
+const MAX_STAY_MS = 366 * 86400000;
 const OUTCOME_UNKNOWN = 'We could not confirm whether this went through. Check your trips or membership before trying again.';
 
 // Routes that accept a non-GET method, and the full method set each advertises
 // in its Allow header. Every other path is GET-only.
 const methodAllows = new Map([
   ['/v1/alerts', 'GET, POST, DELETE, OPTIONS'],
+  ['/v1/clicks', 'POST, OPTIONS'],
   ['/v1/orders', 'GET, POST, OPTIONS'],
   ['/v1/auth/signup', 'POST, OPTIONS'],
   ['/v1/auth/login', 'POST, OPTIONS'],
@@ -58,7 +61,7 @@ const routeMap = new Map([
 
 // Versioned routes advertised in discovery responses (the unversioned aliases
 // stay available but are not promoted).
-const advertisedRoutes = [...[...routeMap.keys()].filter((path) => path.startsWith('/v1/')), '/v1/flights/calendar', '/v1/prices/history', '/v1/alerts', '/v1/orders', '/v1/billing', '/v1/loyalty', '/v1/assistant', '/v1/trust', '/v1/holidays', '/v1/concierge', '/v1/auth/signup', '/v1/auth/login', '/v1/me'];
+const advertisedRoutes = [...[...routeMap.keys()].filter((path) => path.startsWith('/v1/')), '/v1/flights/calendar', '/v1/prices/history', '/v1/alerts', '/v1/clicks', '/v1/orders', '/v1/billing', '/v1/loyalty', '/v1/assistant', '/v1/trust', '/v1/holidays', '/v1/concierge', '/v1/auth/signup', '/v1/auth/login', '/v1/me'];
 const openapiPaths = new Set(['/openapi.yaml', '/openapi.json', '/v1/openapi.yaml']);
 const protectedPaths = new Set(['/ready', '/metrics']);
 
@@ -447,9 +450,14 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
       if (query.category && !Object.hasOwn(PLACE_CATEGORIES, query.category)) {
         return fail(400, `category must be one of: ${Object.keys(PLACE_CATEGORIES).join(', ')}`, { path: pathname });
       }
+      if (query.place && !/^\d{1,12}$/.test(query.place)) return fail(400, 'place must be the id of one of destination.alternatives', { path: pathname });
+      const stay = query.from || query.to ? { from: query.from || query.to, to: query.to || query.from } : null;
+      if (stay && (!isIsoDate(stay.from) || !isIsoDate(stay.to) || stay.to < stay.from || Date.parse(stay.to) - Date.parse(stay.from) > MAX_STAY_MS)) {
+        return fail(400, 'from and to must be dates (YYYY-MM-DD), in order and at most a year apart', { path: pathname });
+      }
       if (throttled(enrichmentLimiter, clientIp(req, config.trustProxyHops))) return;
       try {
-        const briefing = await concierge.lookup(query.city, query.category ? { category: query.category } : {});
+        const briefing = await concierge.lookup(query.city, { ...(query.category && { category: query.category }), ...(query.place && { place: query.place }), ...(stay && { stay }) });
         return ok(200, briefing, { principal });
       } catch (err) {
         if (err.statusCode === 502) return fail(502, err.message, { path: pathname });
@@ -471,6 +479,12 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
         return ok(200, engine.deleteAlert(query.id, { principal }), { principal });
       }
       return ok(200, engine.listAlerts({ principal }), { principal });
+    }
+
+    // The app reports that a traveler followed an offer to the provider site.
+    if (pathname === '/v1/clicks') {
+      if (throttled(writeLimiter, `click:${rlKey}`)) return;
+      return ok(200, engine.recordClick(await readJsonBody(req)), { principal });
     }
 
     // Managed booking. Owner-scoped orders; aggregators are the merchant of

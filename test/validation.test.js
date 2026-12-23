@@ -136,3 +136,12 @@ test('stableCacheKey is order- and whitespace-independent', () => {
     stableCacheKey('flights', { to: 'JFK', from: 'LAX' })
   );
 });
+
+test('validateQuery refuses a return before departure and a party no provider can price', () => {
+  const flight = (over) => validateQuery('flights', { from: 'LAX', to: 'JFK', date: '2026-07-05', ...over }, opts());
+  assert.throws(() => flight({ returnDate: '2026-07-04' }), /returnDate must not be before date/);
+  assert.equal(flight({ returnDate: '2026-07-05' }).returnDate, '2026-07-05');
+  assert.throws(() => validateQuery('cars', { city: 'Miami', date: '2026-07-05', dropoff: '2026-07-01' }, opts()), /dropoff must not be before date/);
+  assert.throws(() => flight({ adults: 7, children: 2 }), /at most 8 adults and children together/);
+  assert.equal(flight({ adults: 6, children: 2 }).children, '2');
+});

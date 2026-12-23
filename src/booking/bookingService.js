@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { getTier } from '../accounts/membership.js';
 import { verifyOfferLock } from './offerLock.js';
+import { isIsoDate } from '../engine/queryValidation.js';
+import { cityOfAirport } from '../utils/geo.js';
 
 const SUPPORTED = new Set(['flights', 'hotels', 'cars']);
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -8,6 +10,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CONTROL_CHARS = /\p{Cc}/u;
 const DEFAULT_FEE_RATE = 0.02; // 2% booking service fee, waived for the top tier.
 const MAX_PASSENGERS = 9;
+const MAX_DESTINATION_LENGTH = 120;
 // Cancellation is as easy as booking (FTC click-to-cancel expectation), stated
 // upfront on every order.
 const CANCELLATION_POLICY = 'Cancel anytime from your trips. Any refund follows the provider policy and is shown before you confirm.';
@@ -49,12 +52,13 @@ export class BookingService {
   // shown), or null (refused). Real credentials are refused until the adapter can
   // complete a paid booking (productionReady), and production never runs demos.
   // With an offer, also null when that supplier cannot book this one, because it
-  // was found through another source.
+  // was found through another source, and when a real booking would be made at a
+  // price that is only an estimate.
   modeFor(type, offer = null) {
     const adapter = this.adapterFor(type);
     if (!adapter) return null;
     if (offer && !suppliedBy(adapter, offer)) return null;
-    if (adapter.live && adapter.env === 'production') return adapter.productionReady ? 'live' : null;
+    if (adapter.live && adapter.env === 'production') return adapter.productionReady && !offer?.price?.estimated ? 'live' : null;
     return this.production ? null : 'demo';
   }
 
@@ -82,8 +86,12 @@ export class BookingService {
     if (!suppliedBy(adapter, offer)) {
       throw badRequest('This offer cannot be booked here. Please book it on the provider site.');
     }
+    if (!this.modeFor(type, offer)) {
+      throw badRequest('The price of this offer is an estimate, so it cannot be booked here. Please book it on the provider site.');
+    }
     const passengers = normalizePassengers(input.passengers);
     const contact = normalizeContact(input.contact);
+    const trip = normalizeTrip(type, input.trip);
     const owner = ownerOf(context);
     const tierId = typeof context.tier === 'string' ? context.tier : 'free';
     const serviceFee = this.serviceFee(offer.price.total, tierId);
@@ -94,7 +102,7 @@ export class BookingService {
     // booking never starts, and one interrupted half way stays visible as pending.
     const pending = await this.store.create({
       owner, type, status: 'pending', provider: adapter.name, offer: snapshot,
-      passengers, contact, price: priceSnapshot, serviceFee, total: null,
+      trip, passengers, contact, price: priceSnapshot, serviceFee, total: null,
       providerRef: null, confirmation: null, bookedPrice: null, live: mode === 'live',
       cancellationPolicy: CANCELLATION_POLICY,
       lastError: null,
@@ -287,6 +295,19 @@ function normalizeContact(contact) {
   return { email: email.toLowerCase(), phone };
 }
 
+// Where and when the traveler goes, as they searched it. It only feeds the
+// destination briefing: the offer decides what is booked.
+function normalizeTrip(type, trip) {
+  if (trip === undefined || trip === null) return null;
+  const place = typeof trip.destination === 'string' ? trip.destination.trim() : '';
+  if (!place || place.length > MAX_DESTINATION_LENGTH || CONTROL_CHARS.test(place)) throw badRequest('trip.destination is not valid');
+  const [start, end] = [trip.start ?? null, trip.end ?? null];
+  for (const date of [start, end]) {
+    if (date !== null && !isIsoDate(date)) throw badRequest('trip.start and trip.end must be dates (YYYY-MM-DD)');
+  }
+  return { destination: (type === 'flights' && cityOfAirport(place)) || place, start, end };
+}
+
 function offerSnapshot(offer) {
   return {
     id: offer.id,
@@ -308,6 +329,7 @@ export function publicOrder(order) {
     confirmation: order.confirmation,
     providerRef: order.providerRef,
     offer: order.offer,
+    trip: order.trip ?? null,
     passengers: order.passengers,
     contact: order.contact,
     price: order.price,

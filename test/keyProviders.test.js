@@ -128,6 +128,15 @@ test('TravelpayoutsProvider appends the marker to the aviasales deep link when c
   assert.equal(offers[0].deepLink, 'https://www.aviasales.com/search/LAX0107JFK1?marker=12345');
 });
 
+test('TravelpayoutsProvider keeps the query string of the link and prices the whole party', async () => {
+  const fetchImpl = stubFetch(jsonResponse({ success: true, data: [{ origin: 'LAX', destination: 'JFK', price: 199.1, link: '/search/LAX0107JFK08071?t=abc' }] }));
+  const [offer] = await new TravelpayoutsProvider({ token: 'TP', marker: '12345', fetchImpl })
+    .search('flights', { from: 'LAX', to: 'JFK', adults: '2', children: '1' });
+  assert.equal(offer.deepLink, 'https://www.aviasales.com/search/LAX0107JFK08071?t=abc&marker=12345');
+  assert.equal(offer.price.total, 597.3);
+  assert.equal(offer.price.estimated, true);
+});
+
 test('HotelbedsProvider tolerates a sparse hotel record', async () => {
   const fetchImpl = stubFetch(jsonResponse({ hotels: { hotels: [{ code: 7 }] } }));
   const provider = new HotelbedsProvider({ apiKey: 'K', secret: 'S', fetchImpl, now: () => 0 });

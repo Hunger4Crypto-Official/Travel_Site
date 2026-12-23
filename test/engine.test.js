@@ -902,3 +902,15 @@ test('TravelEngine rate-limits each client key independently', async () => {
   const bob = await engine.search('flights', { from: 'LAX', to: 'JFK' }, { clientKey: 'bob' });
   assert.equal(bob.count, 3);
 });
+
+test('a followed provider link is counted by type and provider, and nothing else is accepted', () => {
+  const lines = [];
+  const provider = { name: 'p', ready: true, supports: (type) => type === 'flights', status: () => ({}) };
+  const engine = new TravelEngine({ providers: [provider], logger: { info: (message, fields) => lines.push([message, fields]) } });
+  assert.deepEqual(engine.recordClick({ type: 'flights', provider: 'p', email: 'ada@example.com' }), { recorded: true });
+  assert.equal(engine.metricsSnapshot().counters['offer.click{provider=p,type=flights}'], 1);
+  assert.deepEqual(lines, [['Provider link opened', { provider: 'p', type: 'flights' }]]);
+  for (const bad of [undefined, {}, { type: 'hotels', provider: 'p' }, { type: 'flights', provider: 'made-up' }]) {
+    assert.throws(() => engine.recordClick(bad), (err) => err.statusCode === 400);
+  }
+});

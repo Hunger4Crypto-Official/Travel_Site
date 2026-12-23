@@ -92,11 +92,11 @@ paths:
           schema: { type: string, format: date }
         - in: query
           name: adults
-          description: Number of adults (1-8, default 1).
+          description: Number of adults (1-8, default 1). Adults and children together are at most 8.
           schema: { type: integer, minimum: 1, maximum: 8, default: 1 }
         - in: query
           name: children
-          description: Number of children (0-8, default 0).
+          description: Number of children (0-8, default 0). Some sources price them as adults; those offers are marked as estimates.
           schema: { type: integer, minimum: 0, maximum: 8, default: 0 }
         - in: query
           name: cabin
@@ -338,13 +338,28 @@ paths:
           description: Destination city name, for example Lisbon.
           schema: { type: string, minLength: 1, maxLength: 120 }
         - in: query
+          name: place
+          required: false
+          description: The id of one of `destination.alternatives`, when several places share the name.
+          schema: { type: string, pattern: '^[0-9]{1,12}$' }
+        - in: query
+          name: from
+          required: false
+          description: First day of the stay. With it the forecast reaches 10 days and `sections.holidays.data.duringStay` lists the public holidays of the stay (null when they could not be looked up).
+          schema: { type: string, format: date }
+        - in: query
+          name: to
+          required: false
+          description: Last day of the stay, at most a year after `from`.
+          schema: { type: string, format: date }
+        - in: query
           name: category
           required: false
           description: Nearby-places category.
           schema: { type: string, enum: [see, eat, cafe, drink, park], default: see }
       responses:
         '200': { description: Destination, per-section briefing, and source attribution. }
-        '400': { description: Missing city, invalid category, or invalid destination input. }
+        '400': { description: 'Missing city, or an invalid category, place, or stay.' }
         '404': { description: Concierge disabled, or no destination matched the city. }
         '429': { description: Too many requests from this address. See Retry-After. }
         '502': { description: The destination lookup itself was unavailable. }
@@ -394,6 +409,23 @@ paths:
         '200': { description: Deleted. }
         '400': { description: Missing id. }
         '404': { description: Alert not found (or not owned by the caller). }
+  /v1/clicks:
+    post:
+      summary: Record that an offer's provider link was followed. Counted by type and provider; nothing about the caller is kept.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, provider]
+              properties:
+                type: { type: string, enum: [flights, hotels, cars] }
+                provider: { type: string, description: 'offer.provider from a search response.' }
+      responses:
+        '200': { description: Recorded. }
+        '400': { description: Not a type and provider this deployment searches. }
+        '429': { description: Too many requests. }
   /v1/auth/signup:
     post:
       security: []
@@ -489,6 +521,14 @@ paths:
                     properties:
                       givenName: { type: string }
                       familyName: { type: string }
+                trip:
+                  type: object
+                  description: Where and when the traveler goes, kept for the destination briefing. Never part of the booking itself.
+                  required: [destination]
+                  properties:
+                    destination: { type: string, maxLength: 120, description: 'A city or, for flights, an airport code.' }
+                    start: { type: string, format: date }
+                    end: { type: string, format: date }
                 contact:
                   type: object
                   required: [email]
@@ -497,7 +537,7 @@ paths:
                     phone: { type: string }
       responses:
         '201': { description: 'The confirmed order (confirmation, provider reference, and an all-in total including the service fee). When `live` is false it is a demo: nothing was reserved.' }
-        '400': { description: Invalid body, offer, passengers, or contact. }
+        '400': { description: 'Invalid body, offer, passengers, contact, or trip, or a real booking at a price that is only an estimate.' }
         '401': { description: Not signed in. }
         '404': { description: Booking is not enabled on this deployment. }
         '409': { description: 'A request with this Idempotency-Key is still running, or its outcome is unknown.' }

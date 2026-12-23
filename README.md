@@ -91,10 +91,14 @@ or ticketing liability directly. Orders are owner-scoped: `GET /v1/orders` lists
   auditable) when the aggregator declines, and `cancelled` (with any refund) after a cancel.
 - **All-in, tier-aware pricing:** the trip total plus a booking service fee, disclosed separately.
   The Globetrotter (gold) tier has the fee waived; other tiers pay a flat percentage.
-- **Sandbox by default:** each adapter runs in a deterministic simulation until real credentials
-  are set (`DUFFEL_TOKEN` for flights; `HOTELBEDS_API_KEY`/`HOTELBEDS_SECRET` for hotels), so the
-  full flow, including confirmations and cancellations, is exercisable end to end without live keys.
-  Set `BOOKING_ENABLED=false` to disable `/v1/orders` entirely.
+- **Not open for real bookings yet.** Neither adapter takes payment or completes a supplier order
+  end to end, so real credentials are refused everywhere (`503`) until they do (`productionReady` in
+  each adapter). Travelers book through the provider link on the offer instead.
+- **Demo outside production:** in development the adapters simulate bookings (or use the supplier's
+  test environment when test credentials are set). Those orders carry `live: false` and the app labels
+  them "DEMO, not a real booking". With `NODE_ENV=production` demo bookings are refused with `503`.
+- **Each search offer says what booking it would mean:** `offer.booking` is `live`, `demo`, or `null`
+  (not bookable here; use `offer.deepLink`). `BOOKING_ENABLED=false` disables `/v1/orders` entirely.
 
 ## Membership billing
 

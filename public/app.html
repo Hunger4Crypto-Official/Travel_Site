@@ -56,6 +56,7 @@
   .seg button.on { background:linear-gradient(180deg,var(--brand),#2f6fc4); color:#fff; box-shadow:0 6px 16px rgba(57,135,229,0.35); }
   button.btn { width:100%; border:0; border-radius:14px; padding:15px; font-size:16px; font-weight:700; cursor:pointer; color:#fff;
     background:linear-gradient(180deg,var(--brand),#2f6fc4); box-shadow:0 10px 24px rgba(57,135,229,0.35); }
+  a.btn { display:block; box-sizing:border-box; border-radius:14px; padding:15px; font-size:16px; font-weight:700; text-align:center; text-decoration:none; color:#fff; background:linear-gradient(180deg,var(--brand2),#137a56); }
   button.btn.alt { background:linear-gradient(180deg,var(--brand2),#137a56); box-shadow:0 10px 24px rgba(25,158,112,0.32); }
   button.btn.ghost { background:transparent; border:1px solid var(--card-border); color:var(--ink); box-shadow:none; }
   button.btn.danger { background:transparent; border:1px solid rgba(229,72,77,0.5); color:#ff9ea1; box-shadow:none; }
@@ -68,6 +69,7 @@
   .price .amt { font-weight:800; font-size:19px; }
   .price .cur { color:var(--muted); font-size:11px; }
   .badge { display:inline-block; font-size:10px; font-weight:800; letter-spacing:0.4px; text-transform:uppercase; padding:3px 8px; border-radius:999px; border:1px solid var(--card-border); color:var(--muted); }
+  .badge.demo { color:#ffd38a; border-color:rgba(255,190,92,0.6); }
   .badge.live { color:#7ee0b6; border-color:rgba(25,158,112,0.5); }
   .badge.best { color:#cfe0ff; border-color:rgba(57,135,229,0.6); background:rgba(57,135,229,0.12); }
   .tier { font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.5px; padding:4px 10px; border-radius:999px; }
@@ -246,21 +248,39 @@ function renderOffers(container){
     const est=(o.price&&o.price.estimated)?' <span class="badge">est.</span>':'';
     const row=el('<div class="offer"><div class="info"><div class="title">'+esc(o.title||o.provider||'Offer')+'</div><div class="meta">'+best+esc(o.provider||'')+' '+fresh+est+'</div></div><div class="price"><div class="amt">'+money(o.price)+'</div><div class="cur">all-in total</div></div></div>');
     card.appendChild(row);
-    const book=el('<button class="btn alt" style="margin-top:12px">Book this</button>'); book.onclick=()=>openBooking(o); card.appendChild(book);
+    offerAction(card, o);
     container.appendChild(card);
   });
 }
 
+// Book here when this deployment can; otherwise hand over to the provider's own
+// site, where the traveler books and pays directly.
+function offerAction(card, o){
+  if(o.booking){
+    const book=el('<button class="btn alt" style="margin-top:12px">'+(o.booking==='demo'?'Try a demo booking':'Book this')+'</button>'); book.onclick=()=>openBooking(o); card.appendChild(book);
+  } else if(/^https?:\/\//i.test(o.deepLink||'')){
+    card.appendChild(el('<a class="btn" style="margin-top:12px" href="'+esc(o.deepLink)+'" target="_blank" rel="noopener sponsored">Book on the provider site</a>'));
+    card.appendChild(el('<div class="sub" style="margin:8px 2px 0;font-size:11px">You book and pay there, and the price is confirmed there.'+(o.affiliate?' We may earn a commission, which never affects ranking.':'')+'</div>'));
+  } else {
+    card.appendChild(el('<div class="sub" style="margin:12px 2px 0">This offer cannot be booked here.</div>'));
+  }
+}
+
 /* ---------- Booking sheet ---------- */
+const DEMO_LABEL='DEMO, not a real booking';
+function demoNotice(){ return el('<div class="card" style="text-align:center"><span class="badge demo">'+DEMO_LABEL+'</span><div class="sub" style="margin:10px 0 0">Nothing is reserved with an airline or hotel, and nothing is charged.</div></div>'); }
 function openBooking(offer){
   if(!state.me){ toast('Sign in to book and earn points'); go('account'); return; }
   const fee = state.me.tier==='gold' ? 0 : Math.round((offer.price.total||0)*0.02*100)/100;
   const total = Math.round(((offer.price.total||0)+fee)*100)/100;
   const cur = offer.price.currency||'USD';
+  const demo = offer.booking!=='live';
+  const action = demo?'Place demo booking':'Confirm and book';
   const bg=el('<div class="sheet-bg"></div>'); bg.onclick=(e)=>{ if(e.target===bg) bg.remove(); };
   const sheet=el('<div class="sheet"></div>');
   sheet.appendChild(el('<div class="grab"></div>'));
-  sheet.appendChild(el('<h2 class="view-title" style="margin-top:0">Confirm your booking</h2>'));
+  sheet.appendChild(el('<h2 class="view-title" style="margin-top:0">'+(demo?'Try a demo booking':'Confirm your booking')+'</h2>'));
+  if(demo) sheet.appendChild(demoNotice());
   sheet.appendChild(el('<div class="sub">'+esc(offer.title||offer.provider||'')+'</div>'));
   sheet.appendChild(el('<div class="row"><div class="field"><label>Given name</label><input id="b_given" value="'+esc((state.me.email||'').split("@")[0])+'"></div><div class="field"><label>Family name</label><input id="b_family" placeholder="Traveler"></div></div>'));
   sheet.appendChild(el('<div class="field"><label>Contact email</label><input id="b_email" type="email" value="'+esc(state.me.email)+'"></div>'));
@@ -269,13 +289,13 @@ function openBooking(offer){
   fees.appendChild(el('<div class="kv"><span>Service fee'+(state.me.tier==='gold'?' <span class="save">waived</span>':'')+'</span><span>'+cur+' '+fee+'</span></div>'));
   fees.appendChild(el('<div class="kv total"><span>Total</span><span>'+cur+' '+total+'</span></div>'));
   sheet.appendChild(fees);
-  sheet.appendChild(el('<div class="sub" style="margin:10px 2px 0;font-size:11px">Cancel anytime from your trips. Any refund follows the provider policy and is shown when you cancel.</div>'));
-  const confirm=el('<button class="btn alt" style="margin-top:14px">Confirm and book</button>');
+  sheet.appendChild(el('<div class="sub" style="margin:10px 2px 0;font-size:11px">'+(demo?'You can cancel the demo from your trips.':'Cancel anytime from your trips. Any refund follows the provider policy and is shown when you cancel.')+'</div>'));
+  const confirm=el('<button class="btn alt" style="margin-top:14px">'+action+'</button>');
   confirm.onclick=async()=>{ confirm.disabled=true; confirm.textContent='Booking...';
     try{
       const order=await api('/v1/orders',{method:'POST',body:{type:state.type,offer:offer,passengers:[{givenName:q('b_given'),familyName:q('b_family')}],contact:{email:q('b_email')}}});
       bg.remove(); showConfirmation(order);
-    }catch(e){ confirm.disabled=false; confirm.textContent='Confirm and book'; toast(e.message); }
+    }catch(e){ confirm.disabled=false; confirm.textContent=action; toast(e.message); }
   };
   sheet.appendChild(confirm);
   bg.appendChild(sheet); document.body.appendChild(bg);
@@ -283,9 +303,14 @@ function openBooking(offer){
 function showConfirmation(order){
   const bg=el('<div class="sheet-bg"></div>'); const sheet=el('<div class="sheet"></div>');
   sheet.appendChild(el('<div class="grab"></div>'));
-  sheet.appendChild(el('<div style="text-align:center;font-size:44px">&#10004;&#65039;</div>'));
-  sheet.appendChild(el('<h2 class="view-title" style="text-align:center;margin-top:4px">You are booked</h2>'));
-  sheet.appendChild(el('<div class="card" style="text-align:center"><div class="sub" style="margin:0 0 8px">Confirmation</div><div style="font-size:24px;font-weight:800;letter-spacing:2px">'+esc(order.confirmation||order.providerRef||'CONFIRMED')+'</div></div>'));
+  if(order.live){
+    sheet.appendChild(el('<div style="text-align:center;font-size:44px">&#10004;&#65039;</div>'));
+    sheet.appendChild(el('<h2 class="view-title" style="text-align:center;margin-top:4px">You are booked</h2>'));
+  } else {
+    sheet.appendChild(el('<h2 class="view-title" style="text-align:center;margin-top:4px">Demo finished. You are not booked.</h2>'));
+    sheet.appendChild(demoNotice());
+  }
+  sheet.appendChild(el('<div class="card" style="text-align:center"><div class="sub" style="margin:0 0 8px">'+(order.live?'Confirmation':'Sample confirmation code')+'</div><div style="font-size:24px;font-weight:800;letter-spacing:2px">'+esc(order.confirmation||order.providerRef||'CONFIRMED')+'</div></div>'));
   if(order.loyaltyEarned){ sheet.appendChild(el('<div class="card" style="text-align:center"><div class="stat" style="justify-content:center"><b>+'+order.loyaltyEarned+'</b><span>loyalty points earned</span></div></div>')); }
   const done=el('<button class="btn" style="margin-top:14px">View my trips</button>'); done.onclick=()=>{ bg.remove(); go('trips'); };
   sheet.appendChild(done);
@@ -303,7 +328,7 @@ async function renderTrips(v){
     if(!data.orders.length){ box.appendChild(el('<div class="empty">No trips yet. Book one from Search.</div>')); return; }
     data.orders.forEach(o=>{
       const card=el('<div class="card"></div>');
-      const st=o.status==='confirmed'?'<span class="badge live">confirmed</span>':(o.status==='cancelled'?'<span class="badge">cancelled</span>':'<span class="badge">'+esc(o.status)+'</span>');
+      const st=(o.live?'':'<span class="badge demo">'+DEMO_LABEL+'</span> ')+(o.status==='confirmed'?'<span class="badge'+(o.live?' live':'')+'">confirmed</span>':(o.status==='cancelled'?'<span class="badge">cancelled</span>':'<span class="badge">'+esc(o.status)+'</span>'));
       const pts=o.loyaltyEarned?('+'+o.loyaltyEarned+' pts'):'all-in';
       card.appendChild(el('<div class="offer"><div class="info"><div class="title">'+esc((o.offer&&o.offer.title)||o.type)+'</div><div class="meta">'+st+' '+esc(o.provider||'')+' &middot; '+esc(o.confirmation||'')+'</div></div><div class="price"><div class="amt">'+((o.price&&o.price.currency)||'USD')+' '+(o.total!=null?o.total:'-')+'</div><div class="cur">'+pts+'</div></div></div>'));
       if(o.status==='confirmed'){ const c=el('<button class="btn danger" style="margin-top:12px">Cancel booking</button>'); c.onclick=async()=>{ c.disabled=true; try{ await api('/v1/orders/'+encodeURIComponent(o.id),{method:'DELETE'}); toast('Booking cancelled'); renderTrips(clear(v)); }catch(e){ c.disabled=false; toast(e.message); } }; card.appendChild(c); }

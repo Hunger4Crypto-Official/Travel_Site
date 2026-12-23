@@ -24,6 +24,7 @@ export class BillingService {
     if (this.requireLiveGateway && !this.gateway.live) {
       const err = new Error('Billing is not fully configured on this deployment');
       err.statusCode = 503;
+      err.expose = true;
       throw err;
     }
     let customerId = user.stripeCustomerId;

@@ -58,6 +58,9 @@ function mapPassengers(passengers) {
 
 export function createDuffelAdapter({ token = null, env = 'test', fetchJson = null, now = () => Date.now() } = {}) {
   const live = Boolean(token);
+  // Duffel decides test or live from the token itself, so a live token is live
+  // whatever DUFFEL_ENV says.
+  if (live && token.startsWith('duffel_live_')) env = 'production';
 
   async function book({ offer, passengers, contact } = {}) {
     // --- Validation (client-safe 400s, no em dashes) -------------------------
@@ -163,6 +166,9 @@ export function createDuffelAdapter({ token = null, env = 'test', fetchJson = nu
     name: 'duffel',
     supports: 'flights',
     live,
+    // Not yet: no customer payment is taken, passenger details Duffel requires are
+    // not collected, and a cancellation is requested but never confirmed.
+    productionReady: false,
     env,
     now,
     book,

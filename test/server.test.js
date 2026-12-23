@@ -64,3 +64,26 @@ test('development starts in memory with a warning, and survives a malformed requ
   assert.equal((await fetch(`${server.base}/health`)).status, 200);
   assert.equal(await server.stop(), 0);
 });
+
+test('production refuses a demo booking and never offers one', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'server-'));
+  const file = (name) => join(dir, name);
+  const server = await startServer({ ...productionEnv, ACCOUNTS_FILE: file('a.jsonl'), ORDERS_FILE: file('o.jsonl'), LOYALTY_FILE: file('l.jsonl') });
+  try {
+    const signup = await post(`${server.base}/v1/auth/signup`, credentials);
+    const cookie = signup.headers.get('set-cookie').split(';')[0];
+    const day = (ahead) => new Date(Date.now() + ahead * 86400000).toISOString().slice(0, 10);
+    const search = await (await fetch(`${server.base}/v1/hotels/search?city=Lisbon&checkin=${day(30)}&checkout=${day(33)}`)).json();
+    const [offer] = search.data.offers;
+    assert.equal(offer.booking, null);
+
+    const res = await post(`${server.base}/v1/orders`, { type: 'hotels', offer, passengers: [{ givenName: 'Ada', familyName: 'Lovelace' }], contact: { email: 'ada@example.com' } }, { cookie });
+    assert.equal(res.status, 503);
+    assert.match((await res.json()).error.message, /Nothing was booked or charged/);
+    const orders = await (await fetch(`${server.base}/v1/orders`, { headers: { cookie } })).json();
+    assert.equal(orders.data.count, 0);
+  } finally {
+    await server.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

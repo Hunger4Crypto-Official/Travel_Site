@@ -1,0 +1,65 @@
+// Loads the script inside public/app.html into a sandbox with just enough of a
+// DOM to build elements and read back the text a member would see. It does not
+// lay out or parse HTML: use a browser for anything visual.
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+class FakeNode {
+  constructor(html = '') {
+    this.html = html;
+    this.children = [];
+    this.style = {};
+    this.classList = { toggle() {}, add() {}, remove() {} };
+  }
+
+  set innerHTML(html) { this.html = html; this.children = []; }
+  get innerHTML() { return this.html; }
+  set textContent(text) { this.innerHTML = text; }
+  appendChild(node) { this.children.push(node); return node; }
+  remove() { this.removed = true; }
+
+  get text() {
+    return [this.html.replace(/<[^>]*>/g, ' '), ...this.children.map((child) => child.text)].join(' ').replace(/\s+/g, ' ').trim();
+  }
+
+  find(pattern) {
+    if (pattern.test(this.html)) return this;
+    for (const child of this.children) {
+      const match = child.find(pattern);
+      if (match) return match;
+    }
+    return null;
+  }
+}
+
+// `fields` holds the values document.getElementById(id).value should report;
+// `fetch` receives every request the app makes.
+export function loadApp({ fetch, fields = {} }) {
+  const html = readFileSync(new URL('../../public/app.html', import.meta.url), 'utf8');
+  const source = html.slice(html.lastIndexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>')).replace(/\nboot\(\);\s*$/, '\n');
+  const body = new FakeNode();
+  const byId = new Map();
+  const context = vm.createContext({
+    document: {
+      body,
+      createElement: () => ({
+        set innerHTML(value) { this.content = { firstChild: new FakeNode(value) }; }
+      }),
+      getElementById(id) {
+        if (!byId.has(id)) byId.set(id, Object.assign(new FakeNode(), { value: fields[id] ?? '' }));
+        return byId.get(id);
+      },
+      querySelector: () => null
+    },
+    window: { scrollTo() {} },
+    navigator: {},
+    localStorage: { getItem: () => null, setItem() {} },
+    crypto: globalThis.crypto,
+    setTimeout: () => 0,
+    fetch
+  });
+  vm.runInContext(source, context);
+  return { app: context, body, node: () => new FakeNode(), run: (code) => vm.runInContext(code, context), setField: (id, value) => { context.document.getElementById(id).value = value; } };
+}
+
+export const jsonResponse = (status, payload) => ({ ok: status < 400, status, json: async () => payload });

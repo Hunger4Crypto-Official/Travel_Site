@@ -416,10 +416,12 @@ paths:
                     email: { type: string, format: email }
                     phone: { type: string }
       responses:
-        '201': { description: The confirmed order (confirmation, provider reference, and an all-in total including the service fee). }
+        '201': { description: 'The confirmed order (confirmation, provider reference, and an all-in total including the service fee). When `live` is false it is a demo: nothing was reserved.' }
         '400': { description: Invalid body, offer, passengers, or contact. }
+        '401': { description: Not signed in. }
         '404': { description: Booking is not enabled on this deployment. }
         '502': { description: The aggregator could not complete the booking. }
+        '503': { description: 'Booking is not open on this deployment. Production never makes demo bookings. Nothing was booked or charged.' }
   /v1/orders/{id}:
     get:
       security: []

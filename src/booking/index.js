@@ -14,6 +14,7 @@ export function serializeBody(body) {
 // Assemble the booking service from config: an order store plus one adapter per
 // vertical. Adapters run in deterministic sandbox mode until real credentials
 // are supplied, so booking is fully exercisable end to end without live keys.
+// Production refuses sandbox bookings instead (see BookingService.modeFor).
 // Returns null when booking is disabled. `store` and `transaction` come from
 // createStorage(); without them orders are kept in memory. fetchJson is
 // injectable for tests.
@@ -30,5 +31,5 @@ export function createBookingService(config, { fetchJson = defaultFetchJson, loy
     createDuffelAdapter({ token: config.duffelToken, env: config.duffelEnv, fetchJson: jsonFetch }),
     createBedbankAdapter({ apiKey: config.hotelbedsApiKey, secret: config.hotelbedsSecret, env: config.hotelbedsEnv, fetchJson: jsonFetch })
   ];
-  return new BookingService({ store, transaction, adapters, loyalty, offerSecret });
+  return new BookingService({ store, transaction, adapters, loyalty, offerSecret, production: config.nodeEnv === 'production' });
 }

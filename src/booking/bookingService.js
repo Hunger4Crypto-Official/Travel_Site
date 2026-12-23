@@ -16,7 +16,7 @@ const CANCELLATION_POLICY = 'Cancel anytime from your trips. Any refund follows 
 // record; this service owns validation, the tier-aware service fee, owner
 // scoping, and the order lifecycle (pending -> confirmed/failed -> cancelled).
 export class BookingService {
-  constructor({ store, transaction = null, adapters = [], loyalty = null, offerSecret = null, now = () => Date.now(), feeRate = DEFAULT_FEE_RATE } = {}) {
+  constructor({ store, transaction = null, adapters = [], loyalty = null, offerSecret = null, production = false, now = () => Date.now(), feeRate = DEFAULT_FEE_RATE } = {}) {
     this.store = store;
     this.loyalty = loyalty;
     // An order and the points it earns change together or not at all. The default
@@ -25,6 +25,8 @@ export class BookingService {
     // When set, every booked offer must carry a valid server-issued lock, so a
     // client cannot fabricate an offer or tamper with its price.
     this.offerSecret = offerSecret;
+    // In production a booking is real or it is refused. See modeFor.
+    this.production = production;
     this.now = now;
     this.feeRate = feeRate;
     this.adapters = new Map();
@@ -35,6 +37,17 @@ export class BookingService {
     return this.adapters.get(type) || null;
   }
 
+  // What booking this type means here: 'live' (a real reservation), 'demo' (our
+  // sandbox or the supplier's test environment, labeled as such everywhere it is
+  // shown), or null (refused). Real credentials are refused until the adapter can
+  // complete a paid booking (productionReady), and production never runs demos.
+  modeFor(type) {
+    const adapter = this.adapterFor(type);
+    if (!adapter) return null;
+    if (adapter.live && adapter.env === 'production') return adapter.productionReady ? 'live' : null;
+    return this.production ? null : 'demo';
+  }
+
   async createOrder(input = {}, context = {}) {
     const type = input.type;
     if (!SUPPORTED.has(type)) {
@@ -42,6 +55,10 @@ export class BookingService {
     }
     const adapter = this.adapterFor(type);
     if (!adapter) throw badRequest(`Booking is not available for ${type} yet`);
+    const mode = this.modeFor(type);
+    if (!mode) {
+      throw unavailable('Booking here is not open yet. Nothing was booked or charged. You can book this trip on the provider site.');
+    }
 
     const offer = input.offer;
     if (!offer || typeof offer !== 'object' || typeof offer.id !== 'string' || !offer.price || typeof offer.price !== 'object') {
@@ -65,7 +82,7 @@ export class BookingService {
     const pending = await this.store.create({
       owner, type, status: 'pending', provider: adapter.name, offer: snapshot,
       passengers, contact, price: priceSnapshot, serviceFee, total: null,
-      providerRef: null, confirmation: null, bookedPrice: null, live: adapter.live,
+      providerRef: null, confirmation: null, bookedPrice: null, live: mode === 'live',
       cancellationPolicy: CANCELLATION_POLICY,
       lastError: null,
       history: [{ at: this.now(), status: 'pending', note: 'Booking requested' }]
@@ -90,7 +107,7 @@ export class BookingService {
           status,
           total: round2(numberOr(offer.price.total, 0) + serviceFee),
           providerRef: booking.providerRef, confirmation: booking.confirmation,
-          bookedPrice: booking.bookedPrice || null, live: booking.live ?? adapter.live,
+          bookedPrice: booking.bookedPrice || null,
           history: [...pending.history, { at: this.now(), status, note: 'Booked' }]
         });
         // Award loyalty points to the signed-in member who booked.
@@ -228,6 +245,13 @@ function round2(value) {
 function badRequest(message) {
   const err = new Error(message);
   err.statusCode = 400;
+  return err;
+}
+
+function unavailable(message) {
+  const err = new Error(message);
+  err.statusCode = 503;
+  err.expose = true; // written for the traveler, unlike other 5xx messages
   return err;
 }
 

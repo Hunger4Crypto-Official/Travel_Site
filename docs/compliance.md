@@ -49,6 +49,10 @@ presentations, "act today" urgency, large upfront non-cancelable fees, and vague
 
 ## 5. Merchant of record and PCI scope
 
+Booking inside the club is not open yet: production refuses it (`503`) and sends travelers to the
+provider's own site, so no traveler is ever shown a simulated confirmation as a real one. The rest of
+this section describes the model for when it opens.
+
 The club uses a **managed-booking** model: the aggregator (Duffel for flights, a bedbank such as
 Hotelbeds for hotels) is the merchant of record for the trip and carries ticketing, refund, and the
 bulk of PCI liability. For membership subscriptions, **Stripe** is the merchant of record and card

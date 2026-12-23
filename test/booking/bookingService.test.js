@@ -202,3 +202,44 @@ test('publicOrder exposes the booking detail and defaults optional fields', () =
   assert.deepEqual(shaped.history, []);
   assert.equal(shaped.cancelledAt, null);
 });
+
+test('modeFor: demo outside production, live only for a finished adapter with real credentials', async () => {
+  const mode = (adapter, production) => new BookingService({ store: new OrderStore(), adapters: [{ ...fakeAdapter(), ...adapter }], production }).modeFor('flights');
+  const ready = { live: true, env: 'production', productionReady: true };
+  assert.equal(mode({}, false), 'demo');
+  assert.equal(mode({}, true), null);
+  assert.equal(mode(ready, true), 'live');
+  assert.equal(mode({ ...ready, productionReady: false }, true), null);
+  assert.equal(mode({ ...ready, productionReady: false }, false), null, 'real credentials are refused in development too');
+  assert.equal(new BookingService({ store: new OrderStore() }).modeFor('cars'), null);
+});
+
+test('a refused booking reaches neither the supplier nor the store, and says so plainly', async () => {
+  const adapter = fakeAdapter();
+  const store = new OrderStore();
+  const service = new BookingService({ store, adapters: [adapter], production: true });
+  await assert.rejects(
+    () => service.createOrder({ type: 'flights', offer: offer(), passengers: goodPax, contact: goodContact }, { principal: 'user:1' }),
+    (err) => err.statusCode === 503 && err.expose === true && /Nothing was booked/.test(err.message)
+  );
+  assert.equal(adapter.calls.book, 0);
+  assert.equal(store.count(), 0);
+});
+
+test('a finished adapter with real credentials books a live order', async () => {
+  const adapter = { ...fakeAdapter({ live: true }), env: 'production', productionReady: true };
+  const service = new BookingService({ store: new OrderStore(), adapters: [adapter], production: true });
+  const order = await service.createOrder({ type: 'flights', offer: offer(), passengers: goodPax, contact: goodContact }, { principal: 'user:1' });
+  assert.equal(order.live, true);
+});
+
+test('a booking that cannot be recorded leaves a pending order and the details to reconcile it', async () => {
+  const store = new OrderStore();
+  const transaction = async () => { throw new Error('connection lost'); };
+  const service = new BookingService({ store, transaction, adapters: [fakeAdapter()] });
+  await assert.rejects(
+    () => service.createOrder({ type: 'flights', offer: offer(), passengers: goodPax, contact: goodContact }, { principal: 'user:1' }),
+    (err) => err.statusCode === undefined && err.details.providerRef === 'ref_off_1' && err.details.orderId === store.list('user:1')[0].id
+  );
+  assert.equal(store.list('user:1')[0].status, 'pending');
+});

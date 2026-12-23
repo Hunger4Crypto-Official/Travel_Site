@@ -174,6 +174,9 @@ export function createBedbankAdapter({
     name: 'bedbank',
     supports: 'hotels',
     live,
+    env,
+    // Not yet: no customer payment is taken and offers carry no confirmed rateKey.
+    productionReady: false,
     book,
     cancel
   };

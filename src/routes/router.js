@@ -237,7 +237,7 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
       return ok(pathname === '/v1/auth/signup' ? 201 : 200, { user: result.user }, { principal: `user:${result.user.id}` });
     } catch (err) {
       const statusCode = err.statusCode || 500;
-      const message = statusCode >= 500 ? 'Unexpected error' : err.message;
+      const message = publicMessage(err, statusCode);
       if (statusCode >= 500) logger?.warn('Auth request failed', { requestId: context.requestId, error: err.message });
       return fail(statusCode, message);
     }
@@ -271,7 +271,7 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
       return ok(200, cancelled, { principal: userPrincipal });
     } catch (err) {
       const statusCode = err.statusCode || 500;
-      const message = statusCode >= 500 ? 'Unexpected error' : err.message;
+      const message = publicMessage(err, statusCode);
       if (statusCode >= 500) logger?.warn('Billing request failed', { requestId: context.requestId, error: err.message });
       return fail(statusCode, message);
     }
@@ -293,7 +293,7 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
       return okIdempotent(idem, 200, await loyaltyService.redeem(identity.user, body.points), { principal: userPrincipal });
     } catch (err) {
       const statusCode = err.statusCode || 500;
-      const message = statusCode >= 500 ? 'Unexpected error' : err.message;
+      const message = publicMessage(err, statusCode);
       if (statusCode >= 500) logger?.warn('Loyalty request failed', { requestId: context.requestId, error: err.message });
       return fail(statusCode, message);
     }
@@ -457,19 +457,21 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
     const data = await engine.search(type, query, { clientKey });
     // Sign each offer so it can be booked without the client tampering with its
     // price or fabricating an offer (verified in bookingService.createOrder).
-    if (offerSecret && Array.isArray(data.offers)) {
-      for (const offer of data.offers) offer.lock = lockOffer(offerSecret, offer);
+    // `booking` tells the client what booking it here would mean: 'live', 'demo'
+    // (simulated), or null (not bookable here; use offer.deepLink when present).
+    for (const offer of Array.isArray(data.offers) ? data.offers : []) {
+      if (offerSecret) offer.lock = lockOffer(offerSecret, offer);
+      offer.booking = bookingService ? bookingService.modeFor(offer.type) : null;
     }
     return ok(200, data, { principal });
   } catch (err) {
     const statusCode = err.statusCode || 500;
-    const publicMessage = statusCode >= 500 ? 'Unexpected error' : err.message;
     // On 5xx only expose details that were explicitly marked public; never the
     // raw internal err.details, which may carry implementation specifics.
     const publicDetails = statusCode >= 500 ? err.publicDetails : (err.publicDetails || err.details);
     if (statusCode === 429 && err.retryAfter) res.setHeader('Retry-After', String(err.retryAfter));
     logger?.warn('Request failed', { requestId: context.requestId, statusCode, error: err.message, details: err.details });
-    return fail(statusCode, publicMessage, publicDetails);
+    return fail(statusCode, publicMessage(err, statusCode), publicDetails);
   }
 }
 
@@ -580,6 +582,12 @@ function trustManifest(brand) {
       }
     ]
   };
+}
+
+// A 5xx message can carry internals, so it is masked unless the code that threw
+// it marked it as written for clients (err.expose).
+function publicMessage(err, statusCode) {
+  return statusCode >= 500 && !err.expose ? 'Unexpected error' : err.message;
 }
 
 // Parses the request target, or returns null when it (or the Host header) is not

@@ -20,8 +20,8 @@ which invalidates sessions and in-flight offers on every restart.
 | `STRIPE_SECRET_KEY` | Stripe merchant key (`sk_live_...`) for membership billing. |
 | `STRIPE_WEBHOOK_SECRET` | `whsec_...`; when set, incoming Stripe webhook signatures are verified. Set this in production so webhooks cannot be forged. |
 | `STRIPE_PRICE_SILVER` / `STRIPE_PRICE_GOLD` | Stripe Price ids for the membership tiers. |
-| `DUFFEL_TOKEN` | Flight booking credential (Duffel). Sandbox until set. |
-| `HOTELBEDS_API_KEY` / `HOTELBEDS_SECRET` | Hotel content and booking credentials. Sandbox until set. |
+| `DUFFEL_TOKEN` | Flight booking credential (Duffel). Not needed yet: production refuses bookings until the adapter is finished. |
+| `HOTELBEDS_API_KEY` / `HOTELBEDS_SECRET` | Hotel content credentials. They enable hotel search; bookings stay refused, as above. |
 | `API_KEYS` | Comma-separated consumer/ops API keys. Presence enables required auth automatically in production. |
 | `ALLOWED_ORIGINS` | Explicit CORS allowlist. Use concrete origins (`https://app.example.com`), never `*`. |
 | `TRUST_PROXY_HOPS` | Number of trusted proxy hops in front of the app. Controls how X-Forwarded-For is interpreted for client IP. |

@@ -7,8 +7,22 @@ needs, and the one switch that opens it once the list is done.
 | Feature | Today | Switch |
 |---|---|---|
 | Paid memberships | Complete in code, tested against stand-ins for Stripe. Refused in production. | `LIVE_CHARGES_READY` in `src/billing/index.js` |
-| Bookings | Search links to the provider site. Booking here is refused in production, and a demo elsewhere. | `productionReady` in `src/booking/duffelAdapter.js` and `bedbankAdapter.js` |
+| Bookings | Offers link to the provider site, which is the way to book. Booking here is refused in production, and a demo elsewhere. | `productionReady` in `src/booking/duffelAdapter.js` and `bedbankAdapter.js` |
 | Redeeming points | Not built. `503`. | none yet |
+
+## Searching and provider links
+
+This works in production as soon as at least one source has a key. Until then every result is a
+labeled sample with nothing to book.
+
+1. Flights: join [Travelpayouts](https://www.travelpayouts.com) and set `TRAVELPAYOUTS_TOKEN` and
+   `TRAVELPAYOUTS_MARKER`. The marker in each link is what earns the commission. Its fares are recent
+   ones for one passenger, so they are shown as estimates, multiplied by the party.
+2. Live flight, hotel, and car prices: set `RAPIDAPI_KEY` for the APIs listed in `.env.example`.
+3. Run `npm run smoke:live`, then follow one link per source and check that it opens the right trip
+   and that the click shows up in the partner's report. `offer.click` in `/metrics` is our own count.
+4. Set `CONTACT_EMAIL`, and `RESEND_API_KEY` with `EMAIL_FROM` for password resets.
+5. Have counsel finish `/privacy` and `/terms`: section 10 of `docs/compliance.md` lists what is missing.
 
 ## Paid memberships
 
@@ -47,7 +61,8 @@ charging the traveler, or be rejected by the supplier.
   passenger, with the ids above, and passport details where the offer asks for them. That is
   personal data: decide how long to keep it.
 - **Hotels.** Search attaches the Hotelbeds rate key, signed with the offer, when the rate is bookable
-  as it is. Rates marked `RECHECK` need a CheckRate call and the new price shown first. Send every
+  as it is. The search price is an estimate, and estimates are not booked for real, so every rate needs
+  a CheckRate call and the confirmed price shown first (`RECHECK` rates get a new one). Send every
   guest, not only the lead, and show the hotel's rate comments and cancellation policy before payment.
 - **Who sells.** With a prepaid Duffel balance and Hotelbeds net rates the club charges the traveler
   and answers for the refund, so it is the seller. Settle that with counsel, along with Seller of

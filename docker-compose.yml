@@ -40,6 +40,14 @@ services:
       STRIPE_PRICE_SILVER: ${STRIPE_PRICE_SILVER}
       STRIPE_PRICE_GOLD: ${STRIPE_PRICE_GOLD}
       APP_URL: ${APP_URL:-}
+      # Search sources whose offers link to the seller. Without any, results are samples.
+      TRAVELPAYOUTS_TOKEN: ${TRAVELPAYOUTS_TOKEN:-}
+      TRAVELPAYOUTS_MARKER: ${TRAVELPAYOUTS_MARKER:-}
+      RAPIDAPI_KEY: ${RAPIDAPI_KEY:-}
+      # Password reset emails, and the address on the privacy and terms pages.
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      CONTACT_EMAIL: ${CONTACT_EMAIL:-}
       # Booking / supplier credentials.
       DUFFEL_TOKEN: ${DUFFEL_TOKEN}
       HOTELBEDS_API_KEY: ${HOTELBEDS_API_KEY}

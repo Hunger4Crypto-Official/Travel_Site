@@ -89,6 +89,13 @@ key (API keys remain for programmatic clients and the ops-only `/ready` and `/me
 - **Persistence:** set `DATABASE_URL` and members, orders, and points live in Postgres. Without it
   they are in memory, or in JSONL files for a single instance (`ACCOUNTS_FILE`, `ORDERS_FILE`,
   `LOYALTY_FILE`, `IDEMPOTENCY_FILE`). Production refuses to start with neither.
+- **Your data:** `GET /v1/me/export` downloads everything stored about a member, and
+  `POST /v1/me/delete` (which asks for the password) removes it. A paid plan is ended first. The record
+  of a real booking stays without names and contact details for `ORDER_RETENTION_DAYS`. Both are
+  under Account in the app. `/privacy` and `/terms` are drafts that still need a lawyer.
+- **Forgotten passwords:** `POST /v1/auth/reset-request` emails a link that works once and for 30
+  minutes. It needs `RESEND_API_KEY`, `EMAIL_FROM`, and `APP_URL`; without them the request is refused
+  with a clear message (`503`) that names `CONTACT_EMAIL` when it is set.
 - Accounts can be disabled entirely with `ACCOUNTS_ENABLED=false` (the auth routes then return 404).
 
 ## Managed booking
@@ -115,6 +122,10 @@ quotes the refund and changes nothing, then `DELETE /v1/orders/<id>?quote=<quote
 - **Suppliers book only what they quoted.** With supplier credentials set, a flight needs a Duffel
   offer and a hotel needs the Hotelbeds rate key, which is signed together with the price. Anything
   else keeps its provider link.
+- **The provider link comes first.** An offer with a `deepLink` shows "Book on <site>" as its main
+  action, with the commission disclosed next to it. Only `https` links are passed on. `POST /v1/clicks`
+  counts followed links by type and provider (`offer.click` in `/metrics`), without the member.
+- **Real bookings need a verified price.** An offer marked `estimated` is never booked for real.
 - **Each search offer says what booking it would mean:** `offer.booking` is `live`, `demo`, or `null`
   (not bookable here; use `offer.deepLink`). `BOOKING_ENABLED=false` disables `/v1/orders` entirely.
 
@@ -183,22 +194,28 @@ no-key source alongside the existing keyless Frankfurter currency converter.
 
 ## In-trip Concierge (offline-friendly)
 
-`GET /v1/concierge?city=Lisbon&category=see` composes one briefing for a destination from
+`GET /v1/concierge?city=Lisbon&category=see&from=2027-05-01&to=2027-05-08` composes one briefing for a destination from
 community sources, and the PWA ships a dedicated mobile-first **Concierge** tab for it:
 
 - **Weather** for the next days (Open-Meteo, which also provides the geocoding).
 - **Nearby places** by category: see, eat, cafe, drink, park (OpenStreetMap via Overpass, with
-  "open in map" links and ODbL attribution).
+  opening hours, website, "open in map" links, and ODbL attribution).
 - **A destination guide** intro with a link to the full article (Wikivoyage, CC BY-SA attribution).
 - **Upcoming public holidays** in the destination country, across the turn of the year (Nager.Date), because closed museums
-  are the kind of surprise a club should catch for you.
+  are the kind of surprise a club should catch for you. With `from` and `to`, the holidays during the
+  stay are listed separately and the forecast reaches 10 days.
+
+Many towns share a name, so the answer lists the others in `destination.alternatives`; `place=<id>`
+picks one. In the app every booked trip links to its briefing with the city and dates filled in, and so
+do search results.
 
 Each section carries its own honest status (`ok`, `empty`, `unavailable`, `disabled`), so one failed
 source never sinks the briefing, and the response lists attribution for exactly the sources that
 delivered. Lookups are cached (destinations and holidays for a week, guides and places for a day,
 weather for an hour) and limited per IP (`ENRICHMENT_RATE_LIMIT_CAPACITY`), because every visitor
-shares the sources' free allowances. The service worker keeps the last briefing available offline, which is precisely when a
-traveler roaming without data needs it. Everything here is **enrichment only**, behind the same wall
+shares the sources' free allowances. The app keeps the last ten briefings on the device and shows them with the day they were saved when
+there is no connection, which is precisely when a traveler roaming without data needs them. Trips that
+start within ten days are saved without being opened. Signing out removes them. Everything here is **enrichment only**, behind the same wall
 as the assistant: never pricing, ranking, booking, money, or compliance. Disable with
 `CONCIERGE_ENABLED=false`.
 
@@ -275,11 +292,14 @@ The engine ships its own zero-dependency UI, served straight from `public/` with
 - **`/app`** (also what browsers get at `/` via content negotiation): a mobile-first, cinematic
   progressive web app (installable, offline shell via a service worker, safe-area aware, bottom tab
   bar). It carries the full member journey: search flights/hotels/cars with all-in prices, a
+  round trips and parties of up to 8, "Book on <site>" links to the seller, a
   touch-first booking sheet that shows the trip total and the tier-aware service fee before you
   confirm, a booking confirmation with points earned, a Trips tab (view and cancel orders), and an
-  Account tab (membership plans with price and terms, loyalty balance, price watches).
+  Account tab (membership plans with price and terms, loyalty balance, price watches, data download,
+  account deletion).
+  Every view has its own address, and forms, sheets, and messages work with a keyboard and a screen reader.
   It renders the trust machinery visibly: all-in totals, estimate warnings, freshness chips
-  (live/cached/demo), "no paid placement", and a link to the trust manifest. Served with the app
+  (live/cached/demo), failed sources by name, "no paid placement", and a link to the trust manifest. Served with the app
   manifest, service worker, and icon at `/manifest.webmanifest`, `/sw.js`, and `/icon.svg`.
 - **`/admin`**: a live operations console polling `/ready` and `/metrics`: provider readiness and
   circuit state, latency bars, cache hit rate, rate-limit counters, the published trust manifest,
@@ -306,10 +326,15 @@ GET /v1/prices/history?type=flights&from=LAX&to=JFK&date=2027-05-01
 GET    /v1/alerts                                # list your price alerts / saved searches
 POST   /v1/alerts   {"type":"flights","from":"LAX","to":"JFK","date":"2027-05-01","threshold":250}
 DELETE /v1/alerts?id=<id>
+POST   /v1/clicks   {"type":"flights","provider":"travelpayouts"}   # a provider link was followed
 POST   /v1/auth/signup   {"email":"you@example.com","password":"correct-horse"}   # sets session cookie
 POST   /v1/auth/login    {"email":"you@example.com","password":"correct-horse"}
 POST   /v1/auth/logout
+POST   /v1/auth/reset-request   {"email":"you@example.com"}   # email a reset link
+POST   /v1/auth/reset    {"token":"...","password":"correct-horse"}
 GET    /v1/me                                    # the signed-in member (tier, benefits, loyalty)
+GET    /v1/me/export                             # download everything stored about you
+POST   /v1/me/delete     {"password":"correct-horse"}   # delete the account and its data
 GET    /v1/orders                                # list your booking orders
 POST   /v1/orders   {"type":"flights","offer":{...},"passengers":[{"givenName":"Ada","familyName":"Lovelace"}],"contact":{"email":"you@example.com"}}
 GET    /v1/orders/<id>                           # fetch one order
@@ -330,7 +355,7 @@ The dates above are placeholders; use any date that is today or later (past date
 airport `code` are 3-letter IATA or 4-letter ICAO codes; hotels and cars accept a free-text `city`.
 
 Common query parameters: `sort` (`price` | `score`), `limit` (1–50), and the numeric
-`adults` / `children` / `rooms`. Invalid values return a `400` naming the field. A throttled
+`adults` / `children` / `rooms` (at most 8 travelers together). Invalid values return a `400` naming the field. A throttled
 request returns `429` with a `Retry-After` header; `405` responses include an `Allow` header.
 
 ## Unified response format
@@ -441,6 +466,7 @@ src/
     priceHistory.js         # price memory: recording + vs-average stats
     rateLimit.js            # per-client token buckets
 server.js
+browser/                    # member app tests in Chromium
 test/                       # unit, contract (fixtures/), and router tests
 .env.example                # every supported variable, documented
 ```
@@ -474,6 +500,7 @@ npm test            # unit + contract tests
 # Also run the tests that need a real Postgres (each test uses its own scratch schema):
 TEST_DATABASE_URL=postgres://user:password@127.0.0.1:5432/scratch npm test
 npm run coverage    # tests with line/branch coverage
+npm run test:browser   # the member app in Chromium; run `npx playwright install chromium` once first
 npm run lint
 npm run check       # lint + test
 npm run smoke:live  # hit configured real providers once (needs keys + egress)

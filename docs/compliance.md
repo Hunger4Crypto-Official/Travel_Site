@@ -16,6 +16,8 @@ lodging prices. Our design goes further and applies it everywhere:
 - At booking, the trip total and the booking **service fee** are shown **separately** on the
   checkout sheet and stored on the order (`order.serviceFee`, `order.total`). The fee is never
   pre-selected, bundled, or revealed late. The top membership tier pays a zero fee.
+- An estimate, a saved price, or sample data is labeled as such next to the number, is never called the
+  lowest, and is never used for a real booking.
 - There are no drip charges: the number on the checkout sheet is the number charged.
 
 ## 2. No dark patterns
@@ -24,6 +26,9 @@ The FTC dark-patterns report and the Fareportal ($2.6M NY AG) and Hopper ($35M F
 fabricated urgency and scarcity. Our contract has **no** countdown timers, "tickets left" counters,
 "others viewing" numbers, or pre-checked add-ons anywhere in the API or UI. Ranking is cheapest
 comparable total first and cannot be bought (`ranking.paidPlacement=false`).
+
+Links to sellers can earn a commission. The app says so right below each such link, which is where the
+FTC endorsement guides (16 CFR Part 255) want a disclosure, and marks them `rel="sponsored"`.
 
 ## 3. Cancellation as easy as sign-up
 

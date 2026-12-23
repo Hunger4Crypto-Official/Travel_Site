@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createScratchDatabase, skipWithoutDatabase } from './helpers/testDatabase.js';
 import { productionEnv, startServer } from './helpers/serverProcess.js';
+import { smokeServer } from '../scripts/smokeServer.js';
 
 const credentials = { email: 'keeper@example.com', password: 'correct-horse' };
 const post = (url, body, headers = {}) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
@@ -54,15 +54,26 @@ test('production refuses to start without durable storage, or with a database it
   assert.doesNotMatch(unreachable.output(), /not-logged/);
 });
 
-test('development starts in memory with a warning, and survives a malformed request', async () => {
+test('development starts in memory with a warning, and survives malformed requests', async () => {
   const server = await startServer();
-  assert.match(server.output(), /in memory only/);
-  await new Promise((resolve) => {
-    const socket = connect(new URL(server.base).port, '127.0.0.1', () => socket.end('GET // HTTP/1.1\r\nHost: a b\r\n\r\n'));
-    socket.on('close', resolve).resume();
-  });
-  assert.equal((await fetch(`${server.base}/health`)).status, 200);
-  assert.equal(await server.stop(), 0);
+  try {
+    assert.match(server.output(), /in memory only/);
+    await smokeServer(server.base);
+  } finally {
+    assert.equal(await server.stop(), 0);
+  }
+});
+
+test('production serves its pages and public routes, and survives malformed requests', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'server-'));
+  const file = (name) => join(dir, name);
+  const server = await startServer({ ...productionEnv, ACCOUNTS_FILE: file('a.jsonl'), ORDERS_FILE: file('o.jsonl'), LOYALTY_FILE: file('l.jsonl'), IDEMPOTENCY_FILE: file('i.jsonl') });
+  try {
+    await smokeServer(server.base);
+  } finally {
+    assert.equal(await server.stop(), 0);
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('production refuses a demo booking and never offers one', async () => {

@@ -9,12 +9,15 @@ export const productionEnv = {
   OFFER_SIGNING_SECRET: 'server-process-offer-secret'
 };
 
+// Lets `npm run coverage` count what these processes run.
+const coverage = process.env.NODE_V8_COVERAGE ? { NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE } : {};
+
 export async function startServer(env = {}) {
   const port = await freePort();
   const child = spawn(process.execPath, ['server.js'], {
     cwd: new URL('../..', import.meta.url),
     env: {
-      PATH: process.env.PATH, PORT: String(port), ALLOWED_ORIGINS: 'http://localhost:3000',
+      PATH: process.env.PATH, ...coverage, PORT: String(port), ALLOWED_ORIGINS: 'http://localhost:3000',
       OPENSKY_ENABLED: 'false', ADSB_ENABLED: 'false', CONCIERGE_ENABLED: 'false', HOLIDAYS_ENABLED: 'false', ...env
     }
   });

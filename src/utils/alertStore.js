@@ -80,9 +80,11 @@ export class AlertStore {
       threshold,
       currency: typeof input.currency === 'string' ? input.currency : null,
       notifyUrl: typeof input.notifyUrl === 'string' ? input.notifyUrl : null,
+      pushEndpoint: typeof input.pushEndpoint === 'string' ? input.pushEndpoint : null,
       createdAt: this.now(),
       active: true,
       lastPrice: null,
+      lastPriceAt: null,
       triggered: false,
       lastTriggeredAt: null,
       lastCheckedAt: null

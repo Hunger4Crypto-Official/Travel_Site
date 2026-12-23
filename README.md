@@ -42,8 +42,7 @@ commitments and enforces each one in the API contract:
   Once 3+ samples exist, responses carry `priceContext` ("current $289 is 12% below the 30-day
   average") with a +/-5% band so tiny wobbles read as "near average", not hype. Only like is compared
   with like: same party, cabin, one-way or return, stay or rental length, and month of travel. History
-  is queryable
-  at `/v1/prices/history` and optionally persists to a JSONL file (`PRICE_HISTORY_FILE`).
+  is queryable at `/v1/prices/history` and optionally persists to a JSONL file (`PRICE_HISTORY_FILE`).
 
 ## Price alerts and saved searches
 
@@ -51,11 +50,22 @@ A **watch** is a saved search; give it a `threshold` and it becomes a price aler
 owner-scoped by the authenticated principal (the signed-in member `user:<id>` or an API-key
 fingerprint), so callers only see and delete their own; signed-out callers get `401`. Each owner can
 keep `ALERTS_MAX_PER_OWNER` watches (25), and a full store refuses new ones rather than dropping
-anyone's. A background sweep (`ALERTS_CHECK_INTERVAL_MS`)
+anyone's. A background sweep (`ALERTS_CHECK_INTERVAL_MS`, hourly by default)
 re-runs each watch cache-shared with normal search, records the price into price memory, and marks
 a watch `triggered` the first time its cheapest total crosses at/below the threshold (resetting when
 it climbs back). Manage them at `/v1/alerts` (`GET` list, `POST` create, `DELETE ?id=`).
 
+- **Like for like.** A watch has a currency (the caller's, else `BASE_CURRENCY`, else USD). Prices in
+  another currency count only after conversion (`CURRENCY_CONVERSION_ENABLED=true`), and demo prices
+  never count. A failed source changes neither the last price nor the state.
+- **In the app**, "Watch price" asks for a target total. The Account screen lists each watch with its
+  target, last price, and whether the target was reached. No email is sent.
+- **Browser notifications are optional.** Run `npm run vapid:keys`, set `VAPID_PUBLIC_KEY`,
+  `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT`, and members can tick "Notify me on this device" (HTTPS
+  required; on iPhone and iPad the app must be on the home screen). The message is empty, so the push
+  service learns nothing about the trip.
+- **Provider cost.** Each check of a watch is a search. The sweep stops once a key-based provider has
+  used half its `PROVIDER_DAILY_SEARCH_LIMIT` and starts with the longest-unchecked watches next time.
 - **Webhook delivery is opt-in and off by default.** Set `ALERTS_WEBHOOKS_ENABLED=true` to POST a
   JSON payload to a watch's `notifyUrl` when it triggers. The target is SSRF-guarded: only public
   addresses are reachable, checked both in the URL and after DNS resolution, the connection goes to

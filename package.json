@@ -9,6 +9,7 @@
     "test": "node --test",
     "coverage": "node --test --experimental-test-coverage",
     "smoke:live": "node scripts/liveSmoke.js",
+    "vapid:keys": "node scripts/generateVapidKeys.js",
     "lint": "find . -path ./node_modules -prune -o -name \"*.js\" -print | xargs -r -n 1 node --check",
     "check": "npm run lint && npm test"
   },

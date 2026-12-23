@@ -106,3 +106,69 @@ test('the concierge tab is hidden only when the server says the concierge is off
   assert.equal(await tab(400), undefined);
   assert.equal(await tab(401), undefined);
 });
+
+const watchOffer = { freshness: 'live', provider: 'sky', price: { total: 312, currency: 'EUR' } };
+
+// Opens the watch sheet for a LAX to JFK search and returns what the app sent.
+function watchApp({ alertsList = {}, created = { triggered: false }, fields = {}, setup = '' } = {}) {
+  const sent = [];
+  const loaded = loadApp({
+    fields,
+    fetch: async (path, init) => {
+      if (init.method === 'POST') { sent.push(JSON.parse(init.body)); return jsonResponse(201, { data: created }); }
+      return jsonResponse(200, { data: { alerts: [], ...alertsList } });
+    }
+  });
+  loaded.run(`state.lastQuery={type:'flights',query:{from:'LAX',to:'JFK',date:'2027-05-01'}}; state.offers=${JSON.stringify([watchOffer])}; ${setup}`);
+  return { ...loaded, sent, save: () => loaded.body.find(/Start watching/).onclick() };
+}
+
+test('watching a price asks for a target and sends it with the currency shown', async () => {
+  const { app, body, sent, save, setField } = watchApp();
+  await app.createWatch();
+  assert.match(body.text, /Lowest now: EUR 312/);
+  assert.match(body.text, /We do not send email/);
+  assert.doesNotMatch(body.text, /Notify me on this device/); // push is not configured here
+
+  await save();
+  assert.equal(sent.length, 0); // no target, no watch
+  assert.match(body.text, /Enter the price you are waiting for/);
+  setField('w_target', '250');
+  await save();
+  assert.deepEqual(sent, [{ type: 'flights', from: 'LAX', to: 'JFK', date: '2027-05-01', threshold: 250, currency: 'EUR' }]);
+});
+
+test('the watch sheet is plain about demo prices', async () => {
+  const { app, body } = watchApp({ setup: "state.offers[0].freshness='demo';" });
+  await app.createWatch();
+  assert.match(body.text, /These are demo prices/);
+  assert.doesNotMatch(body.text, /Lowest now/);
+});
+
+test('a member can have the watch notify this device', async () => {
+  const { app, sent, save, body, setField, run } = watchApp({
+    alertsList: { pushPublicKey: 'BKey' },
+    setup: `window.PushManager={}; window.Notification=globalThis.Notification={permission:'default',answer:'denied',async requestPermission(){ return this.answer; }};
+      navigator.serviceWorker={ready:Promise.resolve({pushManager:{subscribe:async(o)=>({endpoint:'https://fcm.googleapis.com/'+o.applicationServerKey})}})};`
+  });
+  await app.createWatch();
+  assert.match(body.text, /Notify me on this device/);
+  setField('w_target', '250');
+  run("document.getElementById('w_push').checked=true");
+  await save();
+  assert.equal(sent.length, 0);
+  assert.match(body.text, /Notifications are blocked/);
+  run("Notification.answer='granted'");
+  await save();
+  assert.equal(sent[0].pushEndpoint, 'https://fcm.googleapis.com/BKey');
+});
+
+test('the watch list shows target, last price, and state', async () => {
+  const watch = (fields) => ({ id: 'w', type: 'flights', query: { from: 'LAX', to: 'JFK', date: '2027-05-01' }, currency: 'USD', threshold: 250, lastPrice: null, active: true, triggered: false, ...fields });
+  const { app, run } = watchApp({ alertsList: { alerts: [watch(), watch({ lastPrice: 240, triggered: true }), watch({ active: false, threshold: null })] } });
+  await app.loadWatches();
+  const [waiting, reached, ended] = run("document.getElementById('watchList')").children.map((line) => line.text);
+  assert.match(waiting, /LAX to JFK watching.*2027-05-01.*Target USD 250.*no live price seen yet/);
+  assert.match(reached, /target reached.*last price USD 240/);
+  assert.match(ended, /ended.*No target set/);
+});

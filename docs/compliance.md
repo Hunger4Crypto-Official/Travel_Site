@@ -65,6 +65,8 @@ data flows to Stripe, never through or into our storage.
 - Outbound webhook delivery for price alerts is off by default. When enabled it reaches public
   addresses only (checked again after DNS resolution), never follows a redirect, and needs `https`
   in production.
+- Browser notifications for price watches are opt-in per watch and off without a VAPID key pair. The
+  message is empty; the browser's push service sees only that one was sent.
 - **Before going live** you must still complete the applicable Stripe SAQ, confirm your merchant
   agreements, and check **Seller of Travel** registration (California, Florida, Washington, Hawaii
   and others require it for sellers of travel). The managed-booking model reduces but does not by

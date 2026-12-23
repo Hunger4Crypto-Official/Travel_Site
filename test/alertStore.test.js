@@ -23,9 +23,11 @@ test('create fills defaults and stamps id/createdAt from injected factory and cl
     threshold: null,
     currency: null,
     notifyUrl: null,
+    pushEndpoint: null,
     createdAt: 111,
     active: true,
     lastPrice: null,
+    lastPriceAt: null,
     triggered: false,
     lastTriggeredAt: null,
     lastCheckedAt: null

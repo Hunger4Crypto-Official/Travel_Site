@@ -527,8 +527,52 @@ async function redeem(points){ try{ const d=await api('/v1/loyalty/redeem',{meth
 /* ---------- Watches ---------- */
 async function createWatch(){
   if(!state.lastQuery){ toast('Run a search first'); return; }
-  try{ await api('/v1/alerts',{method:'POST',body:Object.assign({type:state.lastQuery.type},state.lastQuery.query)}); toast('Watching this search'); }
-  catch(e){ toast(e.message); }
+  const watched=state.lastQuery;
+  // Offers come cheapest first. Demo prices never trigger a watch.
+  const live=state.offers.find(o=>o.freshness!=='demo'&&o.price&&o.price.total!=null);
+  const currency=(live&&live.price.currency)||'USD';
+  let pushKey=null;
+  if('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && Notification.permission!=='denied'){
+    try{ pushKey=(await api('/v1/alerts')).pushPublicKey; }catch(e){}
+  }
+  const bg=el('<div class="sheet-bg"></div>'); bg.onclick=(e)=>{ if(e.target===bg) bg.remove(); };
+  const sheet=el('<div class="sheet"></div>');
+  sheet.appendChild(el('<div class="grab"></div>'));
+  sheet.appendChild(el('<h2 class="view-title" style="margin-top:0">Watch this price</h2>'));
+  sheet.appendChild(el('<div class="sub">'+(live?'Lowest now: '+esc(money(live.price)):'These are demo prices. The watch starts working once a live source covers this search.')+'</div>'));
+  sheet.appendChild(el('<div class="field"><label for="w_target">Your target total ('+esc(currency)+')</label><input id="w_target" type="number" min="1" step="any" inputmode="decimal"></div>'));
+  if(pushKey) sheet.appendChild(el('<label style="display:flex;gap:10px;align-items:center;margin-bottom:12px"><input id="w_push" type="checkbox" style="appearance:auto;-webkit-appearance:auto;width:20px;height:20px;padding:0;flex:none"> Notify me on this device</label>'));
+  sheet.appendChild(el('<div class="sub" style="margin:0 2px;font-size:11px">We check regularly and mark the watch under Account, Price watches when the total reaches your target. We do not send email.</div>'));
+  const save=el('<button class="btn" style="margin-top:14px">Start watching</button>');
+  save.onclick=async()=>{
+    const target=Number(q('w_target'));
+    if(!(target>0)){ toast('Enter the price you are waiting for'); return; }
+    save.disabled=true;
+    try{
+      const body=Object.assign({type:watched.type},watched.query,{threshold:target,currency:currency});
+      if(pushKey && document.getElementById('w_push').checked) body.pushEndpoint=await pushEndpoint(pushKey);
+      const a=await api('/v1/alerts',{method:'POST',body:body});
+      bg.remove(); toast(a.triggered?'Already at or below your target':'Watching. See it under Account, Price watches');
+    }catch(e){ save.disabled=false; toast(e.message); }
+  };
+  sheet.appendChild(save);
+  bg.appendChild(sheet); document.body.appendChild(bg);
+}
+// Asks for permission and returns where this browser receives notifications.
+async function pushEndpoint(key){
+  if(await Notification.requestPermission()!=='granted') throw new Error('Notifications are blocked in this browser. Untick the box to save the watch without them.');
+  const push=(await navigator.serviceWorker.ready).pushManager;
+  const subscribe=()=>push.subscribe({userVisibleOnly:true, applicationServerKey:key});
+  try{ return (await subscribe()).endpoint; }
+  catch(e){
+    // A subscription made with an earlier server key has to go first.
+    const old=await push.getSubscription(); if(!old) throw new Error('This browser could not turn on notifications. Untick the box to save the watch without them.');
+    await old.unsubscribe(); return (await subscribe()).endpoint;
+  }
+}
+function watchStatus(a){
+  if(!a.active) return '<span class="badge">ended</span>';
+  return a.triggered?'<span class="badge live">target reached</span>':'<span class="badge">watching</span>';
 }
 async function loadWatches(){
   const box=document.getElementById('watchList'); if(!box) return;
@@ -537,7 +581,10 @@ async function loadWatches(){
     if(!d.alerts.length){ box.innerHTML='<div class="sub">No watches yet. Tap "Watch price" on a search.</div>'; return; }
     d.alerts.forEach(a=>{
       const desc=a.type==='flights'?((a.query&&a.query.from)+' to '+(a.query&&a.query.to)):((a.query&&a.query.city)||a.type);
-      const line=el('<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid var(--card-border)"><span>'+esc(desc)+' <span class="badge">'+esc(a.type)+'</span></span></div>');
+      const when=(a.query&&(a.query.date||a.query.checkin))||'';
+      const target=a.threshold==null?'No target set':'Target '+esc(money({total:a.threshold,currency:a.currency}));
+      const last=a.lastPrice==null?'no live price seen yet':'last price '+esc(money({total:a.lastPrice,currency:a.currency}));
+      const line=el('<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--card-border)"><span>'+esc(desc)+' '+watchStatus(a)+'<div class="sub" style="margin:3px 0 0;font-size:12px">'+esc([a.type,when].filter(Boolean).join(' '))+' &middot; '+target+' &middot; '+last+(a.pushConfigured?' &middot; notifies a device':'')+'</div></span></div>');
       const del=el('<button class="chip" style="font-size:12px">Remove</button>'); del.onclick=async()=>{ try{ await api('/v1/alerts?id='+encodeURIComponent(a.id),{method:'DELETE'}); loadWatches(); }catch(e){ toast(e.message); } };
       line.appendChild(del); box.appendChild(line);
     });

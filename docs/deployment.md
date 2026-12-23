@@ -24,6 +24,7 @@ which invalidates sessions and in-flight offers on every restart.
 | `HOTELBEDS_API_KEY` / `HOTELBEDS_SECRET` | Hotel content credentials. They enable hotel search; bookings stay refused, as above. |
 | `OPEN_METEO_API_KEY` | Paid Open-Meteo plan. Without it the concierge is off in production; see section 9 of `docs/compliance.md`. |
 | `OUTBOUND_USER_AGENT` | How requests to outside sources identify this deployment. Set it to a name and a contact address you read. |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Browser notifications for price watches. Create the pair once with `npm run vapid:keys`. Without them, reached targets only show in the app. |
 | `API_KEYS` | Comma-separated consumer/ops API keys. Presence enables required auth automatically in production. |
 | `ALLOWED_ORIGINS` | Explicit CORS allowlist. Use concrete origins (`https://app.example.com`), never `*`. |
 | `TRUST_PROXY_HOPS` | Number of trusted proxy hops in front of the app. Controls how X-Forwarded-For is interpreted for client IP. |

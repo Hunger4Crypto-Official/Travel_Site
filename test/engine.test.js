@@ -616,10 +616,10 @@ test('flexibleSearch reports when no date in the window has a priced offer', asy
 
 // ---- price alerts / saved searches ------------------------------------------
 
-function alertEngine(providers, { notifier, baseCurrency } = {}) {
+function alertEngine(providers, { cache = new MemoryCache({ maxEntries: 0 }), ...options } = {}) {
   let n = 0;
   const store = new AlertStore({ now: () => 1000, idFactory: () => `a${(n += 1)}` });
-  const engine = new TravelEngine({ providers, alertStore: store, notifier, baseCurrency, cache: new MemoryCache({ maxEntries: 0 }) });
+  const engine = new TravelEngine({ providers, alertStore: store, cache, ...options });
   return { engine, store };
 }
 
@@ -636,7 +636,7 @@ test('createAlert stores an owner-scoped watch and never echoes the notify URL',
   assert.equal(alert.notifyUrl, undefined); // the webhook URL is never returned
 });
 
-test('createAlert resolves the alert currency from input, base currency, or null', () => {
+test('createAlert resolves the alert currency from input, base currency, or USD', () => {
   // Explicit input currency wins.
   const a = alertEngine([new MockProvider({ name: 'demo' })]);
   assert.equal(a.engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30), currency: 'eur' }, {}).currency, 'EUR');
@@ -645,10 +645,11 @@ test('createAlert resolves the alert currency from input, base currency, or null
   const b = alertEngine([new MockProvider({ name: 'demo' })], { baseCurrency: 'GBP' });
   assert.equal(b.engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30) }, {}).currency, 'GBP');
 
-  // Else null (no input currency, no base currency, empty principal -> anonymous owner).
+  // Else USD (no input currency, no base currency, empty principal -> anonymous owner).
   const c = alertEngine([new MockProvider({ name: 'demo' })]);
   const anon = c.engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30) }, {});
-  assert.equal(anon.currency, null);
+  assert.equal(anon.currency, 'USD');
+  assert.throws(() => c.engine.createAlert('flights', { from: 'LAX', to: 'JFK', currency: 'dollars' }, {}), (e) => e.statusCode === 400 && /Invalid currency/.test(e.message));
   assert.equal(c.engine.listAlerts({}).alerts[0].id, anon.id); // owned by 'anonymous'
 });
 
@@ -731,6 +732,104 @@ test('checkAlerts records a null price when a watch yields no offers', async () 
   assert.equal(summary.triggered, 0);
   assert.equal(store.get(alert.id).lastPrice, null); // no cheapest -> null, never a false trigger
   assert.equal(store.get(alert.id).triggered, false);
+});
+
+const watchedFlight = () => ({ from: 'LAX', to: 'JFK', date: isoIn(30) });
+const flightAt = (total, currency = 'USD', freshness = 'live') => ({ id: `${currency}${total}`, type: 'flights', price: { amount: total, total, currency }, freshness });
+
+test('checkAlerts compares prices only in the currency of the watch', async () => {
+  const { engine, store } = alertEngine([new FixedPriceProvider('mixed', [flightAt(100, 'JPY'), flightAt(300)])]);
+  const usd = engine.createAlert('flights', { ...watchedFlight(), threshold: 120, currency: 'USD' }, {});
+  const jpy = engine.createAlert('flights', { ...watchedFlight(), threshold: 120, currency: 'JPY' }, {});
+  const eur = engine.createAlert('flights', { ...watchedFlight(), threshold: 120, currency: 'EUR' }, {});
+  await engine.checkAlerts();
+  assert.deepEqual([store.get(usd.id).lastPrice, store.get(usd.id).triggered], [300, false]); // 100 JPY is not 100 USD
+  assert.deepEqual([store.get(jpy.id).lastPrice, store.get(jpy.id).triggered], [100, true]);
+  assert.deepEqual([store.get(eur.id).lastPrice, store.get(eur.id).triggered], [null, false]); // nothing comparable
+});
+
+test('checkAlerts converts to the currency of the watch when rates are known', async () => {
+  const calls = [];
+  const { engine, store } = alertEngine([new FixedPriceProvider('jp', [flightAt(30000, 'JPY')])], {
+    baseCurrency: 'USD',
+    currencyConverter: new CurrencyConverter({ base: 'USD', rates: { JPY: 150, EUR: 0.5 } }),
+    notifier: { notify: async (url, payload) => { calls.push(payload); } }
+  });
+  const eur = engine.createAlert('flights', { ...watchedFlight(), threshold: 100, currency: 'EUR' }, {});
+  await engine.checkAlerts();
+  assert.deepEqual([store.get(eur.id).lastPrice, store.get(eur.id).triggered], [100, true]); // 30000 JPY = 200 USD = 100 EUR
+  assert.deepEqual([calls[0].price, calls[0].currency, calls[0].cheapest.provider], [100, 'EUR', 'jp']);
+});
+
+test('demo prices never set or trigger a watch', async () => {
+  const { engine, store } = alertEngine([new MockProvider({ name: 'demo' })]);
+  const alert = engine.createAlert('flights', { ...watchedFlight(), threshold: 5000 }, {});
+  assert.deepEqual(await engine.checkAlerts(), { checked: 1, triggered: 0 });
+  assert.equal(store.get(alert.id).lastPrice, null);
+  assert.ok(store.get(alert.id).lastCheckedAt);
+});
+
+test('an outage changes neither the last price nor a reached target', async () => {
+  const provider = new FixedPriceProvider('flaky', [flightAt(200)]);
+  let notified = 0;
+  const { engine, store } = alertEngine([provider], { notifier: { notify: async () => { notified += 1; } } });
+  const alert = engine.createAlert('flights', { ...watchedFlight(), threshold: 250 }, {});
+  await engine.checkAlerts();
+  const search = provider.search;
+  provider.search = async () => { throw new Error('down'); };
+  await engine.checkAlerts();
+  assert.deepEqual([store.get(alert.id).lastPrice, store.get(alert.id).triggered, store.get(alert.id).active], [200, true, true]);
+  provider.search = search;
+  await engine.checkAlerts();
+  assert.equal(notified, 1); // back at the same price: not news
+});
+
+test('a watch made right after its search starts with that price and costs no provider call', async () => {
+  const provider = countingProvider(); // cheapest is 200 USD
+  const { engine } = alertEngine([provider], { cache: new MemoryCache() });
+  await engine.search('flights', watchedFlight());
+  const above = engine.createAlert('flights', { ...watchedFlight(), threshold: 150 }, {});
+  const already = engine.createAlert('flights', { ...watchedFlight(), threshold: 250 }, {});
+  assert.deepEqual([above.lastPrice, above.triggered, already.triggered], [200, false, true]);
+  assert.equal(provider.calls, 1);
+});
+
+test('a reached target is pushed once, and a dropped subscription is forgotten', async () => {
+  const pushEndpoint = `https://fcm.googleapis.com/fcm/send/${'x'.repeat(200)}`;
+  const sent = [];
+  const pushSender = { publicKey: 'BPub', send: async (endpoint) => { sent.push(endpoint); return { delivered: false, gone: true }; } };
+  const { engine, store } = alertEngine([new FixedPriceProvider('cheap', [flightAt(200)])], { pushSender });
+  const alert = engine.createAlert('flights', { ...watchedFlight(), threshold: 250, pushEndpoint }, {});
+  assert.equal(alert.pushConfigured, true);
+  const listed = engine.listAlerts({});
+  assert.equal(listed.pushPublicKey, 'BPub');
+  assert.ok(!JSON.stringify(listed).includes('fcm.googleapis.com')); // never echoed back
+
+  await engine.checkAlerts();
+  await new Promise((resolve) => setImmediate(resolve));
+  await engine.checkAlerts();
+  assert.deepEqual(sent, [pushEndpoint]);
+  assert.equal(store.get(alert.id).pushEndpoint, null);
+
+  assert.throws(() => engine.createAlert('flights', { ...watchedFlight(), pushEndpoint: 'https://example.com/x' }, {}), (e) => e.statusCode === 400);
+  const withoutPush = alertEngine([]).engine;
+  assert.equal(withoutPush.listAlerts({}).pushPublicKey, null);
+  assert.throws(() => withoutPush.createAlert('flights', { ...watchedFlight(), pushEndpoint }, {}), /not enabled/);
+  assert.throws(() => engine.createAlert('flights', { ...watchedFlight(), notifyUrl: `https://a.example/${'x'.repeat(2048)}` }, {}), /Invalid notifyUrl/);
+});
+
+test('the sweep leaves half the daily provider limit to members and resumes with the watches it missed', async () => {
+  let clock = 0;
+  const provider = countingProvider({ metered: true });
+  const { engine, store } = alertEngine([provider], { budget: new ProviderBudget({ limitPerDay: 4, now: () => clock }) });
+  const ids = ['SFO', 'SEA', 'BOS'].map((to) => engine.createAlert('flights', { ...watchedFlight(), to }, {}).id);
+  assert.deepEqual(await engine.checkAlerts(), { checked: 2, triggered: 0 });
+  assert.equal(store.get(ids[2]).lastCheckedAt, null);
+  assert.equal((await engine.search('flights', watchedFlight())).offers.length, 2); // members can still search
+
+  clock = 86400000;
+  await engine.checkAlerts();
+  assert.ok(store.get(ids[2]).lastCheckedAt);
 });
 
 test('checkAlerts deactivates a watch whose query is no longer valid, without crashing', async () => {

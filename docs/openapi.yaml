@@ -352,7 +352,7 @@ paths:
     get:
       summary: List the caller's price alerts / saved searches (owner-scoped by session or API key).
       responses:
-        '200': { description: The caller's watches. }
+        '200': { description: 'The caller''s watches (target, currency, last real price, state) and `pushPublicKey`, the VAPID key to subscribe a browser with, or null when push is off.' }
         '401': { description: Not signed in. }
     post:
       summary: Create a price alert / saved search. A watch with a threshold notifies when the cheapest total drops to it.
@@ -372,10 +372,11 @@ paths:
                 checkin: { type: string, format: date }
                 checkout: { type: string, format: date }
                 threshold: { type: number, minimum: 0, description: 'Notify when the cheapest total is at or below this. Omit for a plain saved search.' }
-                currency: { type: string }
-                notifyUrl: { type: string, description: 'Optional webhook URL (delivery is off unless ALERTS_WEBHOOKS_ENABLED; SSRF-guarded). Never echoed back.' }
+                currency: { type: string, pattern: '^[A-Za-z]{3}$', description: 'Currency of the threshold and of lastPrice. Defaults to the base currency of the deployment, else USD. Prices that cannot be converted to it are ignored.' }
+                notifyUrl: { type: string, maxLength: 2048, description: 'Optional webhook URL (delivery is off unless ALERTS_WEBHOOKS_ENABLED; public addresses only, https only in production). Never echoed back.' }
+                pushEndpoint: { type: string, maxLength: 2048, description: 'Optional endpoint of a browser push subscription made with pushPublicKey. Refused when push is off. Never echoed back.' }
       responses:
-        '201': { description: The created watch (the notify URL is never returned; only notifyConfigured). }
+        '201': { description: The created watch (the notify URL and push endpoint are never returned; only notifyConfigured and pushConfigured). }
         '400': { description: Invalid body or query. }
         '401': { description: Not signed in. }
         '404': { description: Alerts are disabled. }

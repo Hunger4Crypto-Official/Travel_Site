@@ -40,7 +40,7 @@ test('loadConfig applies safe defaults with an empty environment', () => {
   assert.equal(config.alertsEnabled, true);
   assert.equal(config.alertsFile, null);
   assert.equal(config.alertsMaxEntries, 1000);
-  assert.equal(config.alertsCheckIntervalMs, 300000);
+  assert.equal(config.alertsCheckIntervalMs, 3600000);
   assert.equal(config.alertsWebhooksEnabled, false);
 
   // Production-hardening defaults.

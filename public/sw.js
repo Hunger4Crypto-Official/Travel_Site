@@ -54,3 +54,20 @@ self.addEventListener('fetch', (event) => {
       .catch(() => caches.match(event.request).then((cached) => cached || caches.match('/app')))
   );
 });
+
+// A watched price reached its target. The message arrives empty (see
+// src/utils/webPush.js), so the text is fixed.
+self.addEventListener('push', (event) => {
+  event.waitUntil(self.registration.showNotification('A price you watch reached your target', {
+    body: 'See it under Account, Price watches.',
+    icon: '/icon.svg',
+    tag: 'price-watch'
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window' }).then((windows) => (windows.length ? windows[0].focus() : self.clients.openWindow('/app')))
+  );
+});

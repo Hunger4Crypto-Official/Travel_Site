@@ -13,7 +13,7 @@ const integerSettings = [
   ['PRICE_HISTORY_MAX_ENTRIES', 5000],
   ['ALERTS_MAX_ENTRIES', 1000],
   ['ALERTS_MAX_PER_OWNER', 25],
-  ['ALERTS_CHECK_INTERVAL_MS', 300000],
+  ['ALERTS_CHECK_INTERVAL_MS', 3600000],
   ['ACCOUNTS_MAX_ENTRIES', 100000],
   ['SESSION_TTL_MS', 604800000],
   ['ORDERS_MAX_ENTRIES', 50000],
@@ -91,6 +91,10 @@ export function loadConfig(env = process.env) {
     alertsMaxPerOwner: values.ALERTS_MAX_PER_OWNER,
     alertsCheckIntervalMs: values.ALERTS_CHECK_INTERVAL_MS,
     alertsWebhooksEnabled: env.ALERTS_WEBHOOKS_ENABLED === 'true',
+    // Browser push for price watches. Off until a key pair is set.
+    vapidPublicKey: env.VAPID_PUBLIC_KEY || null,
+    vapidPrivateKey: env.VAPID_PRIVATE_KEY || null,
+    vapidSubject: env.VAPID_SUBJECT || null,
 
     // Accounts, sessions, and membership (/v1/auth/* + /v1/me)
     accountsEnabled: env.ACCOUNTS_ENABLED !== 'false',

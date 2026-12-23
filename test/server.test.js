@@ -105,3 +105,29 @@ test('sign-in guesses against one account are limited even from many addresses',
     await server.stop();
   }
 });
+
+test('a push key pair that could never work stops the start with a reason', async () => {
+  const server = await startServer({ VAPID_PUBLIC_KEY: 'not-a-key', VAPID_PRIVATE_KEY: 'x', VAPID_SUBJECT: 'mailto:ops@example.com' });
+  assert.equal(await server.exited, 1);
+  assert.match(server.output(), /Startup blocked.*VAPID_PUBLIC_KEY/);
+});
+
+test('production starts without the concierge, and says why, until Open-Meteo is licensed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'server-'));
+  const file = (name) => join(dir, name);
+  const env = { ...productionEnv, CONCIERGE_ENABLED: 'true', ACCOUNTS_FILE: file('a.jsonl'), ORDERS_FILE: file('o.jsonl'), LOYALTY_FILE: file('l.jsonl'), IDEMPOTENCY_FILE: file('i.jsonl') };
+  const server = await startServer(env);
+  try {
+    assert.equal((await fetch(`${server.base}/v1/concierge`)).status, 404);
+    assert.match(server.output(), /concierge is off: Open-Meteo needs a commercial plan/);
+  } finally {
+    await server.stop();
+  }
+  const licensed = await startServer({ ...env, OPEN_METEO_API_KEY: 'example-key' });
+  try {
+    assert.equal((await fetch(`${licensed.base}/v1/concierge`)).status, 400); // on, and asking for a city
+  } finally {
+    await licensed.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

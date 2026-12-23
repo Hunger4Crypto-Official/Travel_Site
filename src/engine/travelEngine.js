@@ -8,10 +8,15 @@ import { MemoryCache } from '../utils/cache.js';
 import { KeyedRateLimiter } from '../utils/rateLimit.js';
 import { MetricsRegistry } from '../observability/metrics.js';
 import { priceHistoryKey } from '../utils/priceHistory.js';
+import { isPushEndpoint } from '../utils/webPush.js';
 
 // Published on every search response: ranking is cheapest-comparable-total
 // first and placement can never be bought. See /v1/trust.
 const RANKING_POLICY = Object.freeze({ basis: 'comparable all-in total', paidPlacement: false });
+
+// What a watch is priced in when neither the caller nor BASE_CURRENCY says.
+const DEFAULT_CURRENCY = 'USD';
+const MAX_NOTIFY_URL_LENGTH = 2048;
 
 export class TravelEngine {
   constructor({
@@ -27,6 +32,7 @@ export class TravelEngine {
     priceHistory = null,
     alertStore = null,
     notifier = null,
+    pushSender = null,
     logger = null
   } = {}) {
     this.providers = providers;
@@ -41,6 +47,7 @@ export class TravelEngine {
     this.priceHistory = priceHistory;
     this.alertStore = alertStore;
     this.notifier = notifier;
+    this.pushSender = pushSender;
     this.logger = logger;
   }
 
@@ -285,27 +292,40 @@ export class TravelEngine {
     if (!['flights', 'hotels', 'cars'].includes(type)) {
       throw httpError(400, 'Invalid type. Expected one of: flights, hotels, cars', { field: 'type', allowed: ['flights', 'hotels', 'cars'] });
     }
-    const validated = validateQuery(type, input, { maxQueryLength: this.maxQueryLength });
+    const { threshold: target, currency, notifyUrl, pushEndpoint, ...search } = input;
+    const validated = validateQuery(type, search, { maxQueryLength: this.maxQueryLength });
     // validateQuery guarantees the fields priceHistoryKey needs for these types,
     // so the key is always resolvable here.
     const key = priceHistoryKey(type, validated);
-    const threshold = parseThreshold(input.threshold);
+    const threshold = parseThreshold(target);
     const watch = this.alertStore.create({
       owner: ownerOf(context),
       type,
       query: validated,
       key,
       threshold,
-      currency: input.currency ? String(input.currency).toUpperCase() : (this.baseCurrency || null),
-      notifyUrl: input.notifyUrl ? String(input.notifyUrl) : null
+      currency: parseCurrency(currency) || this.baseCurrency || DEFAULT_CURRENCY,
+      notifyUrl: parseNotifyUrl(notifyUrl),
+      pushEndpoint: this.parsePushEndpoint(pushEndpoint)
     });
-    return publicAlert(watch);
+    // Usually created right after the search it repeats: start from that price
+    // instead of an empty watch, without asking any provider.
+    const found = this.cache.get(stableCacheKey(type, validated));
+    if (!found) return publicAlert(watch);
+    return publicAlert(this.alertStore.update(watch.id, this.assessWatch(watch, found).patch));
+  }
+
+  parsePushEndpoint(endpoint) {
+    if (endpoint === undefined || endpoint === null || endpoint === '') return null;
+    if (!this.pushSender) throw httpError(400, 'Push notifications are not enabled on this deployment', { field: 'pushEndpoint' });
+    if (!isPushEndpoint(endpoint)) throw httpError(400, 'Invalid pushEndpoint. Expected the endpoint of a browser push subscription', { field: 'pushEndpoint' });
+    return endpoint;
   }
 
   listAlerts(context = {}) {
     if (!this.alertStore) throw httpError(404, 'Alerts are not enabled', { setting: 'ALERTS_ENABLED' });
     const alerts = this.alertStore.list(ownerOf(context)).map(publicAlert);
-    return { alerts, count: alerts.length };
+    return { alerts, count: alerts.length, pushPublicKey: this.pushSender?.publicKey ?? null };
   }
 
   deleteAlert(id, context = {}) {
@@ -316,34 +336,84 @@ export class TravelEngine {
   }
 
   // Background sweep: re-run each active watch's search (cache-shared, no rate
-  // limit), record the price, and fire a notification the first time the price
-  // crosses at/below the threshold. A watch whose query is no longer valid (e.g.
-  // its date has passed) is deactivated instead of crashing the sweep.
+  // limit), record the price, and notify the first time it reaches the target. A
+  // watch whose query is no longer valid (e.g. its date has passed) is
+  // deactivated instead of crashing the sweep. The longest-unchecked watches go
+  // first, so all get a turn when the daily search limit cuts a sweep short.
   async checkAlerts() {
     if (!this.alertStore) return { checked: 0, triggered: 0 };
-    const watches = this.alertStore.activeWatches();
+    const watches = this.alertStore.activeWatches().sort((a, b) => (a.lastCheckedAt || 0) - (b.lastCheckedAt || 0));
+    let checked = 0;
     let triggered = 0;
     for (const watch of watches) {
+      if (!this.allowsBackground(watch.type)) continue;
+      checked += 1;
       try {
         const validated = validateQuery(watch.type, watch.query, { maxQueryLength: this.maxQueryLength });
-        const result = this.present(await this.runCached(watch.type, validated), validated);
-        const total = result.cheapest ? result.cheapest.price.total : null;
-        const patch = { lastCheckedAt: Date.now(), lastPrice: total };
-        const below = total !== null && watch.threshold !== null && total <= watch.threshold;
-        if (below && !watch.triggered) {
-          patch.triggered = true;
-          patch.lastTriggeredAt = Date.now();
-          triggered += 1;
-          if (this.notifier) this.notifier.notify(watch.notifyUrl, alertPayload(watch, total, result)).catch(() => {});
-        } else if (!below && watch.triggered) {
-          patch.triggered = false; // reset so it can fire again on the next drop
-        }
+        const found = await this.runCached(watch.type, validated);
+        const { patch, best } = this.assessWatch(watch, found);
         this.alertStore.update(watch.id, patch);
+        if (patch.triggered) {
+          triggered += 1;
+          this.notifyWatch(watch, best);
+        }
       } catch (err) {
-        this.alertStore.update(watch.id, { active: false, lastCheckedAt: Date.now(), lastError: err.message });
+        // Only a search that can no longer be made ends a watch.
+        this.alertStore.update(watch.id, { active: err.statusCode !== 400, lastCheckedAt: Date.now(), lastError: err.message });
       }
     }
-    return { checked: watches.length, triggered };
+    if (checked < watches.length) {
+      this.logger?.warn('Alert sweep left watches for later to keep daily searches for members', { checked, left: watches.length - checked });
+    }
+    return { checked, triggered };
+  }
+
+  // False once a metered provider this search needs has spent the share of its
+  // daily limit that background work may use.
+  allowsBackground(type) {
+    return this.providers.every((provider) => (
+      !provider.metered || !provider.ready || !provider.supports(type) || this.budget.allowsBackground(provider.name)
+    ));
+  }
+
+  // What a search result means for a watch: the changes to store, and the offer
+  // behind them. Without a real price in the watch's currency nothing is known,
+  // so its last price and state stay as they were.
+  assessWatch(watch, { offers }) {
+    const checkedAt = Date.now();
+    const best = this.cheapestIn(watch.currency || DEFAULT_CURRENCY, offers);
+    if (!best) return { patch: { lastCheckedAt: checkedAt }, best };
+    const patch = { lastCheckedAt: checkedAt, lastPrice: best.total, lastPriceAt: checkedAt };
+    const reached = watch.threshold !== null && best.total <= watch.threshold;
+    if (reached !== Boolean(watch.triggered)) {
+      patch.triggered = reached; // back to false so that it can fire on the next drop
+      if (reached) patch.lastTriggeredAt = checkedAt;
+    }
+    return { patch, best };
+  }
+
+  // The cheapest real (never demo) total among the offers, in one currency. An
+  // offer that cannot be converted is left out: its number means nothing here.
+  cheapestIn(currency, offers) {
+    let best = null;
+    for (const offer of offers) {
+      const amount = comparableAmount(offer);
+      if (offer.freshness === 'demo' || !Number.isFinite(amount) || !offer.price.currency) continue;
+      const total = offer.price.currency === currency
+        ? amount
+        : this.currencyConverter?.convert(amount, offer.price.currency, currency) ?? null;
+      if (total !== null && (!best || total < best.total)) best = { total: roundMoney(total), currency, offer };
+    }
+    return best;
+  }
+
+  notifyWatch(watch, best) {
+    this.notifier?.notify(watch.notifyUrl, alertPayload(watch, best)).catch(() => {});
+    if (this.pushSender && watch.pushEndpoint) {
+      this.pushSender.send(watch.pushEndpoint)
+        .then(({ gone }) => { if (gone) this.alertStore.update(watch.id, { pushEndpoint: null }); })
+        .catch(() => {});
+    }
   }
 
   // Convert every offer's price into the configured base currency so that
@@ -442,6 +512,24 @@ function ownerOf(context) {
   return context.principal || 'anonymous';
 }
 
+function parseCurrency(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const code = String(value).trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(code)) {
+    throw httpError(400, 'Invalid currency. Expected a 3-letter code, for example USD', { field: 'currency' });
+  }
+  return code;
+}
+
+function parseNotifyUrl(value) {
+  if (!value) return null;
+  const url = String(value);
+  if (url.length > MAX_NOTIFY_URL_LENGTH) {
+    throw httpError(400, `Invalid notifyUrl. Expected at most ${MAX_NOTIFY_URL_LENGTH} characters`, { field: 'notifyUrl' });
+  }
+  return url;
+}
+
 function parseThreshold(value) {
   if (value === undefined || value === null || value === '') return null;
   const n = Number(value);
@@ -451,8 +539,8 @@ function parseThreshold(value) {
   return n;
 }
 
-// Public projection of a watch: the notify URL is never echoed back (only
-// whether one is configured), so a webhook target cannot leak via list/get.
+// Public projection of a watch: the notify URL and the push endpoint are never
+// echoed back (only whether one is configured), so neither can leak via list/get.
 function publicAlert(watch) {
   return {
     id: watch.id,
@@ -464,14 +552,16 @@ function publicAlert(watch) {
     active: watch.active,
     createdAt: watch.createdAt,
     lastPrice: watch.lastPrice,
+    lastPriceAt: watch.lastPriceAt ?? null,
     triggered: watch.triggered,
     lastTriggeredAt: watch.lastTriggeredAt,
     lastCheckedAt: watch.lastCheckedAt,
-    notifyConfigured: Boolean(watch.notifyUrl)
+    notifyConfigured: Boolean(watch.notifyUrl),
+    pushConfigured: Boolean(watch.pushEndpoint)
   };
 }
 
-function alertPayload(watch, total, result) {
+function alertPayload(watch, { total, currency, offer }) {
   return {
     event: 'price_alert',
     alertId: watch.id,
@@ -479,8 +569,8 @@ function alertPayload(watch, total, result) {
     query: watch.query,
     threshold: watch.threshold,
     price: total,
-    currency: result.currency,
-    cheapest: result.cheapest
+    currency,
+    cheapest: { offerId: offer.id, provider: offer.provider, price: offer.price }
   };
 }
 

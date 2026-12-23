@@ -17,6 +17,7 @@ import { CurrencyConverter } from './src/utils/currency.js';
 import { PriceHistoryStore } from './src/utils/priceHistory.js';
 import { AlertStore } from './src/utils/alertStore.js';
 import { createNotifier } from './src/utils/notifier.js';
+import { createPushSender } from './src/utils/webPush.js';
 import { AccountService } from './src/accounts/accountService.js';
 import { createSessionManager } from './src/accounts/sessions.js';
 import { createBookingService } from './src/booking/index.js';
@@ -55,6 +56,15 @@ const alertStore = config.alertsEnabled
   ? new AlertStore({ filePath: config.alertsFile, maxEntries: config.alertsMaxEntries, maxPerOwner: config.alertsMaxPerOwner })
   : null;
 const notifier = createNotifier({ enabled: config.alertsWebhooksEnabled, httpsOnly: config.nodeEnv === 'production', logger });
+
+// Push notifications for price watches; null without a VAPID key pair.
+let pushSender;
+try {
+  pushSender = createPushSender({ publicKey: config.vapidPublicKey, privateKey: config.vapidPrivateKey, subject: config.vapidSubject, logger });
+} catch (err) {
+  logger.error('Startup blocked', { error: err.message });
+  process.exit(1);
+}
 
 // Members, orders, and points: Postgres when DATABASE_URL is set. A database
 // that cannot be reached or migrated stops the start, for the same reason.
@@ -104,6 +114,7 @@ const engine = new TravelEngine({
   priceHistory,
   alertStore,
   notifier,
+  pushSender,
   logger
 });
 

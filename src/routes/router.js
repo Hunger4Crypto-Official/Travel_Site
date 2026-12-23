@@ -68,7 +68,24 @@ const staticAssets = new Map([
   ['/icon.svg', 'image/svg+xml']
 ]);
 
-export async function handleRequest(req, res, { engine, brand, logger, config, openapiSpec = null, pages = {}, assets = {}, accountService = null, bookingService = null, billingService = null, loyaltyService = null, assistantService = null, authLimiter = null, writeLimiter = null, offerSecret = null, idempotencyStore = null, auditLog = null, holidays = null, concierge = null }) {
+// The single entry point for a request. Whatever goes wrong while routing, the
+// caller gets a response and the returned promise resolves: a rejection here
+// would be unhandled in server.js and would end the process.
+export async function handleRequest(req, res, deps) {
+  try {
+    await routeRequest(req, res, deps);
+  } catch (err) {
+    deps.logger?.error('Unhandled request error', { error: err.message });
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
+    res.writeHead(500, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(error('Unexpected error', 500, undefined, { version: deps.brand.apiVersion }), null, 2));
+  }
+}
+
+async function routeRequest(req, res, { engine, brand, logger, config, openapiSpec = null, pages = {}, assets = {}, accountService = null, bookingService = null, billingService = null, loyaltyService = null, assistantService = null, authLimiter = null, writeLimiter = null, offerSecret = null, idempotencyStore = null, auditLog = null, holidays = null, concierge = null }) {
   const context = createRequestContext(req);
   setHeaders(res, responseHeaders({ requestId: context.requestId, origin: req.headers.origin, allowedOrigins: config.allowedOrigins }));
 
@@ -116,7 +133,8 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
 
   if (req.method === 'OPTIONS') return sendJson(res, 204, null, context, logger);
 
-  const url = new URL(req.url, `http://${req.headers.host}`);
+  const url = parseRequestUrl(req);
+  if (!url) return fail(400, 'Malformed request URL or Host header');
   // Normalize a single trailing slash (e.g. /v1/flights/search/) so a common
   // copy-paste typo resolves to the real route instead of a 404.
   const pathname = url.pathname.length > 1 && url.pathname.endsWith('/')
@@ -135,7 +153,7 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
 
   // Identity from the session cookie (consumer web app). Independent of the
   // API-key auth used by programmatic clients; either can satisfy access.
-  const identity = accountService ? accountService.identify(readCookie(req, SESSION_COOKIE)) : null;
+  const identity = accountService ? await accountService.identify(readCookie(req, SESSION_COOKIE)) : null;
   // Rate-limit key: the signed-in user when present, else the client IP.
   const rlKey = identity ? `user:${identity.user.id}` : clientIp(req, config.trustProxyHops);
 
@@ -556,6 +574,19 @@ function trustManifest(brand) {
       }
     ]
   };
+}
+
+// Parses the request target, or returns null when it (or the Host header) is not
+// valid. The path is always read as a path: a target such as "//name/health"
+// would otherwise be parsed as host "name", so it is refused instead of guessed.
+export function parseRequestUrl(req) {
+  if (req.url.startsWith('//')) return null;
+  try {
+    if (req.headers.host !== undefined) new URL(`http://${req.headers.host}`);
+    return new URL(req.url.startsWith('/') ? `http://localhost${req.url}` : req.url);
+  } catch {
+    return null;
+  }
 }
 
 export function wantsHtml(req) {

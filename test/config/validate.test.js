@@ -88,10 +88,9 @@ test('wildcard origin without accounts is allowed', () => {
   assert.equal(result.ok, true);
 });
 
-test('alerts webhooks enabled triggers hard requirement', () => {
-  const result = productionReadiness(goodConfig({ alertsWebhooksEnabled: true }));
-  assert.equal(result.ok, false);
-  assert.ok(result.issues.includes('ALERTS_WEBHOOKS_ENABLED in production requires an egress-restricted network (verify before enabling)'));
+test('alert webhooks may be enabled in production', () => {
+  // Delivery is limited to https and to checked public addresses (notifier.js).
+  assert.equal(productionReadiness(goodConfig({ alertsWebhooksEnabled: true })).ok, true);
 });
 
 test('production needs storage that survives a restart', () => {

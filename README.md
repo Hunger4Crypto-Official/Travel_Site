@@ -55,11 +55,10 @@ a watch `triggered` the first time its cheapest total crosses at/below the thres
 it climbs back). Manage them at `/v1/alerts` (`GET` list, `POST` create, `DELETE ?id=`).
 
 - **Webhook delivery is opt-in and off by default.** Set `ALERTS_WEBHOOKS_ENABLED=true` to POST a
-  JSON payload to a watch's `notifyUrl` when it triggers. The target is SSRF-guarded (http/https
-  only; loopback, private, link-local and cloud-metadata IP literals are blocked) and the URL is
-  **never echoed back** in responses (only `notifyConfigured`). Residual caveat: the guard checks URL
-  literals, not DNS resolution, so a public hostname that resolves to a private IP is not fully
-  covered; keep webhooks off unless you trust the operators who create alerts.
+  JSON payload to a watch's `notifyUrl` when it triggers. The target is SSRF-guarded: only public
+  addresses are reachable, checked both in the URL and after DNS resolution, the connection goes to
+  the address that was checked, redirects are not followed, and production accepts `https` only. The
+  URL is **never echoed back** in responses (only `notifyConfigured`).
 - A watch whose date has passed is deactivated on the next sweep instead of erroring.
 
 ## Accounts and membership

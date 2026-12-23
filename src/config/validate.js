@@ -46,10 +46,6 @@ export function productionReadiness(config) {
     issues.push('ALLOWED_ORIGINS must not be a wildcard when cookie sessions are enabled (CSRF risk)');
   }
 
-  if (config.alertsWebhooksEnabled) {
-    issues.push('ALERTS_WEBHOOKS_ENABLED in production requires an egress-restricted network (verify before enabling)');
-  }
-
   return { ok: issues.length === 0, issues };
 }
 

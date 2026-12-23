@@ -53,7 +53,7 @@ const priceHistory = config.priceHistoryEnabled
 const alertStore = config.alertsEnabled
   ? new AlertStore({ filePath: config.alertsFile, maxEntries: config.alertsMaxEntries, maxPerOwner: config.alertsMaxPerOwner })
   : null;
-const notifier = createNotifier({ enabled: config.alertsWebhooksEnabled, logger });
+const notifier = createNotifier({ enabled: config.alertsWebhooksEnabled, httpsOnly: config.nodeEnv === 'production', logger });
 
 // Members, orders, and points: Postgres when DATABASE_URL is set. A database
 // that cannot be reached or migrated stops the start, for the same reason.

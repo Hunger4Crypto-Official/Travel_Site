@@ -62,7 +62,9 @@ data flows to Stripe, never through or into our storage.
   (per-user salt, `node:crypto`); the hash never appears in any API response.
 - Webhooks are signature-verified (HMAC-SHA256 over the raw body with a timestamp tolerance) when a
   secret is configured.
-- Outbound webhook delivery for price alerts is SSRF-guarded and off by default.
+- Outbound webhook delivery for price alerts is off by default. When enabled it reaches public
+  addresses only (checked again after DNS resolution), never follows a redirect, and needs `https`
+  in production.
 - **Before going live** you must still complete the applicable Stripe SAQ, confirm your merchant
   agreements, and check **Seller of Travel** registration (California, Florida, Washington, Hawaii
   and others require it for sellers of travel). The managed-booking model reduces but does not by

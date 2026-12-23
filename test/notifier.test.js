@@ -5,9 +5,11 @@ import {
   parseIpv4,
   isBlockedIpv4,
   isBlockedIpv6,
-  createNotifier
+  createNotifier,
+  createPublicFetch
 } from '../src/utils/notifier.js';
 import { stubFetch, jsonResponse, rejectingFetch } from './helpers/fakeFetch.js';
+import { startUpstream } from './helpers/upstream.js';
 
 test('parseIpv4 accepts canonical dotted quads and rejects everything else', () => {
   assert.deepEqual(parseIpv4('1.2.3.4'), [1, 2, 3, 4]);
@@ -166,4 +168,74 @@ test('notifier works without a logger on block and error paths', async () => {
   const errNotifier = createNotifier({ fetchImpl: rejectingFetch(), enabled: true });
   const res = await errNotifier.notify('https://example.com/x', {});
   assert.equal(res.reason, 'error');
+});
+
+test('isAllowedWebhookUrl blocks shared, reserved, and IPv4-embedding addresses', () => {
+  for (const host of [
+    '100.64.0.1', '100.127.255.255', '192.0.0.192', '198.18.0.1', '224.0.0.1', '255.255.255.255',
+    '[::ffff:169.254.169.254]', '[::ffff:127.0.0.1]', '[::127.0.0.1]', '[64:ff9b::a9fe:a9fe]', '[2002:7f00:1::]', '[fec0::1]', '[ff02::1]',
+    '127.0.0.1.', 'localhost.'
+  ]) {
+    assert.equal(isAllowedWebhookUrl(`https://${host}/hook`), false, host);
+  }
+  assert.equal(isAllowedWebhookUrl('https://100.63.255.255/hook'), true);
+  assert.equal(isAllowedWebhookUrl('https://100.128.0.1/hook'), true);
+});
+
+test('httpsOnly refuses plain http targets', async () => {
+  assert.equal(isAllowedWebhookUrl('http://example.com/hook', { httpsOnly: true }), false);
+  assert.equal(isAllowedWebhookUrl('https://example.com/hook', { httpsOnly: true }), true);
+  const fetchImpl = stubFetch(jsonResponse({}));
+  const notifier = createNotifier({ fetchImpl, enabled: true, httpsOnly: true });
+  assert.equal((await notifier.notify('http://example.com/hook', {})).reason, 'blocked');
+  assert.equal(fetchImpl.calls.length, 0);
+});
+
+// Resolves every name to the given addresses, in the shape dns.lookup uses.
+const resolvesTo = (...addresses) => (hostname, options, callback) => callback(null, addresses.map((address) => ({ address, family: address.includes(':') ? 6 : 4 })));
+
+test('a name that resolves to an internal address is never connected to', async (t) => {
+  const upstream = await startUpstream((req, res) => res.end('internal'));
+  t.after(() => upstream.stop());
+
+  for (const addresses of [['127.0.0.1'], ['8.8.8.8', '127.0.0.1'], ['::ffff:127.0.0.1'], []]) {
+    const notifier = createNotifier({ enabled: true, fetchImpl: createPublicFetch({ lookup: resolvesTo(...addresses) }) });
+    const result = await notifier.notify(`http://hooks.example.com:${upstream.port}/hook`, { a: 1 });
+    assert.equal(result.delivered, false, addresses.join());
+    assert.equal(result.reason, 'error');
+  }
+  assert.equal(upstream.requests.length, 0);
+});
+
+test('delivery connects to the checked address and does not follow a redirect', async (t) => {
+  const upstream = await startUpstream((req, res) => {
+    if (req.url === '/hook') return res.end('ok');
+    res.writeHead(307, { location: '/hook' });
+    return res.end();
+  });
+  t.after(() => upstream.stop());
+
+  // Loopback is allowed here only so the test server can play the public host.
+  const fetchImpl = createPublicFetch({ lookup: resolvesTo('127.0.0.1'), isBlocked: () => false });
+  const notifier = createNotifier({ enabled: true, fetchImpl });
+  assert.deepEqual(await notifier.notify(`http://hooks.example.com:${upstream.port}/hook`, { price: 42 }), { delivered: true, status: 200 });
+  assert.equal(upstream.requests[0].method, 'POST');
+  assert.equal(upstream.requests[0].headers.host, `hooks.example.com:${upstream.port}`);
+  assert.equal(upstream.requests[0].body, '{"price":42}');
+
+  const redirected = await notifier.notify(`http://hooks.example.com:${upstream.port}/moved`, {});
+  assert.equal(redirected.delivered, false);
+  assert.match(redirected.error, /status 307/);
+  assert.deepEqual(upstream.requests.map((request) => request.url), ['/hook', '/moved']);
+});
+
+test('the webhook timeout covers a stalled body, and a lookup failure is reported', async (t) => {
+  const upstream = await startUpstream((req, res) => { res.writeHead(200); res.write('partial'); });
+  t.after(() => upstream.stop());
+
+  const stalled = createNotifier({ enabled: true, timeoutMs: 100, fetchImpl: createPublicFetch({ lookup: resolvesTo('127.0.0.1'), isBlocked: () => false }) });
+  assert.match((await stalled.notify(`http://hooks.example.com:${upstream.port}/hook`, {})).error, /timed out/);
+
+  const unresolved = createNotifier({ enabled: true, fetchImpl: createPublicFetch({ lookup: (hostname, options, callback) => callback(new Error('ENOTFOUND')) }) });
+  assert.equal((await unresolved.notify('https://hooks.example.com/hook', {})).delivered, false);
 });

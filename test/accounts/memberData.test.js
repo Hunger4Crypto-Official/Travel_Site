@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createStorage } from '../../src/data/storage.js';
 import { AccountService } from '../../src/accounts/accountService.js';
 import { DELETED_OWNER, MemberData } from '../../src/accounts/memberData.js';
 import { createSessionManager } from '../../src/accounts/sessions.js';
 import { AuditLog } from '../../src/observability/auditLog.js';
 import { TravelEngine } from '../../src/engine/travelEngine.js';
-import { createScratchDatabase, databaseUrl } from '../helpers/testDatabase.js';
+import { createScratchDatabase, databaseUrl, skipWithoutDatabase } from '../helpers/testDatabase.js';
 
 const PASSWORD = 'correct-horse';
 const isoIn = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
@@ -81,6 +82,45 @@ for (const [kind, open] of kinds) {
     await database.drop();
   });
 }
+
+// For members who come back with a restored backup.
+test('scripts/deleteMember.sql leaves what a deletion in the app leaves', { skip: skipWithoutDatabase }, async () => {
+  const sql = readFileSync(new URL('../../scripts/deleteMember.sql', import.meta.url), 'utf8');
+  const leftAfter = async (remove) => {
+    const database = await createScratchDatabase();
+    const { storage, memberData, join } = await setup({ databaseUrl: database.url });
+    const ada = await join('ada@example.com');
+    await ada.order();
+    await ada.order({ live: true, total: 102 });
+    const bob = await join('bob@example.com');
+    await bob.order({ live: true });
+    await remove({ ada, memberData, database });
+    const names = [[ada.user.id, 'ADA'], [bob.user.id, 'BOB']];
+    const left = {};
+    const { rows: tables } = await database.query("SELECT table_name AS name FROM information_schema.tables WHERE table_schema = '$schema' AND table_name <> 'schema_migrations' ORDER BY 1");
+    for (const { name } of tables) {
+      const { rows } = await database.query(`SELECT * FROM $schema.${name}`);
+      left[name] = rows.map((row) => {
+        let text = JSON.stringify(row).replace(/"\w*(At|_at|_hash|Hash)":("[^"]*"|\d+|null)/g, '"-":0');
+        for (const [id, label] of names) text = text.replaceAll(id, label);
+        return text.replace(/^\{"id":"[^"]*"/, '{"id":"-"').replace(/"id":"[0-9a-f-]{36}"/g, '"id":"-"');
+      }).sort();
+    }
+    await storage.close();
+    await database.drop();
+    return left;
+  };
+  const byApp = await leftAfter(({ ada, memberData }) => memberData.delete(ada.user, PASSWORD));
+  const byScript = await leftAfter(async ({ ada, database }) => {
+    // psql puts the quoted id in place of :'member'.
+    const run = () => database.query(`SET search_path TO $schema; ${sql.replaceAll(":'member'", `'${ada.user.id}'`)}`);
+    await run();
+    await run(); // twice does no harm
+  });
+  assert.deepEqual(byScript, byApp);
+  assert.deepEqual(Object.fromEntries(Object.entries(byApp).map(([table, rows]) => [table, rows.length])), { accounts: 1, idempotency_keys: 1, loyalty_ledger: 1, orders: 2, price_watches: 1 });
+  assert.doesNotMatch(JSON.stringify(byScript), /ADA|ada@/);
+});
 
 test('kept bookings go once their time is up', async () => {
   let now = Date.now();

@@ -125,8 +125,27 @@ otherwise alerts are checked and notifications delivered N times.
 - Regularly perform a TEST RESTORE into a scratch database and verify the data.
   A backup you have never restored is not a backup.
 - Backups still hold the data of members who deleted their account. Keep them no longer than you
-  need, and after a restore delete those accounts again: the audit log lists each one as
-  `account.delete`.
+  need, and after a restore delete those accounts again, before the app takes traffic. The audit log
+  lists each deletion as `account.delete`, with the member id as `actor`:
+
+  ```sh
+  grep -h '"action":"account.delete"' audit.jsonl | grep -o '"actor":"[^"]*"' | cut -d'"' -f4 | sort -u |
+  while read -r member; do
+    psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v member="$member" -f scripts/deleteMember.sql </dev/null
+  done
+  ```
+
+  `scripts/deleteMember.sql` removes the account, points, watches, stored answers, and demo bookings, and
+  keeps a real booking without its owner and people, as the app does. Running it twice does no harm.
+  With file stores, stop the app and remove the lines with that `id` from `ACCOUNTS_FILE`, with that
+  `owner` from `LOYALTY_FILE`, and with the owner `user:<id>` from `ALERTS_FILE`, `IDEMPOTENCY_FILE`, and
+  `ORDERS_FILE`. There, keep a line with `"live":true` and set its `owner` to `"deleted-member"`,
+  `passengers` to `[]`, and `contact` to `null`.
+- **The audit log must reach back further than your oldest backup.** It keeps only the newest
+  `AUDIT_LOG_MAX_ENTRIES` (5000), and sign-ins count, so an older deletion can be gone while a backup
+  still holds the data. Copy `AUDIT_LOG_FILE` off-host on a schedule, at least as often as you back up,
+  keep the copies as long as the oldest backup, and search all of them. Or raise the limit to cover
+  that time. Do not rely on a log restored from the same backup: it is as old as the data.
 - Persist the `postgres-data` volume; never store the only copy on ephemeral
   container storage.
 

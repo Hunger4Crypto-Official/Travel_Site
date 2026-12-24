@@ -793,6 +793,24 @@ test('checkAlerts records prices, fires once on crossing the threshold, and noti
   assert.equal(notifyCalls.length, 1);
 });
 
+test('a sweep that is due while the last one still runs is skipped', async () => {
+  const notified = [];
+  const { engine, store } = alertEngine([countingProvider()], { notifier: { notify: async (url) => { notified.push(url); } } });
+  for (const to of ['JFK', 'SFO', 'SEA']) {
+    await engine.createAlert('flights', { from: 'LAX', to, date: isoIn(30), threshold: 100, notifyUrl: `https://hooks.example/${to}` }, { principal: 'me' });
+  }
+  for (const watch of await store.activeWatches()) await store.update(watch.id, { threshold: 250 }); // the price is 200
+  assert.deepEqual(await Promise.all([engine.checkAlerts(), engine.checkAlerts()]), [{ checked: 3, triggered: 3 }, { checked: 0, triggered: 0 }]);
+  assert.equal(notified.length, 3);
+  // The next one runs again, also after a sweep that broke off.
+  assert.equal((await engine.checkAlerts()).checked, 3);
+  const { removeEnded } = store;
+  store.removeEnded = async () => { throw new Error('database is away'); };
+  await assert.rejects(engine.checkAlerts(), /database is away/);
+  store.removeEnded = removeEnded;
+  assert.equal((await engine.checkAlerts()).checked, 3);
+});
+
 test('checkAlerts swallows a notifier rejection without failing the sweep', async () => {
   const notifier = { notify: () => Promise.reject(new Error('webhook down')) };
   const { engine } = alertEngine([

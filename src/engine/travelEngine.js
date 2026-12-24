@@ -53,6 +53,7 @@ export class TravelEngine {
     this.notifier = notifier;
     this.pushSender = pushSender;
     this.logger = logger;
+    this.sweeping = false;
   }
 
   health() {
@@ -358,6 +359,21 @@ export class TravelEngine {
   // first, so all get a turn when the daily search limit cuts a sweep short.
   async checkAlerts() {
     if (!this.alertStore) return { checked: 0, triggered: 0 };
+    // A sweep works from the watches as they were when it began, so a second one
+    // beside it would send the same notifications again.
+    if (this.sweeping) {
+      this.logger?.warn('Alert sweep skipped because the last one is still running');
+      return { checked: 0, triggered: 0 };
+    }
+    this.sweeping = true;
+    try {
+      return await this.sweepWatches();
+    } finally {
+      this.sweeping = false;
+    }
+  }
+
+  async sweepWatches() {
     await this.alertStore.removeEnded();
     const watches = (await this.alertStore.activeWatches()).sort((a, b) => (a.lastCheckedAt || 0) - (b.lastCheckedAt || 0));
     let checked = 0;

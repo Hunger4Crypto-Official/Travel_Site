@@ -4,7 +4,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { AccountStore } from '../src/accounts/accountStore.js';
 import { startServer } from './helpers/serverProcess.js';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -76,4 +79,17 @@ test('the health check of the container still works once API keys protect /ready
       await server.stop();
     }
   }
+});
+
+// The advice in section 8 rests on this: one process erases what another saved.
+test('two processes on one store file lose records, which the runbook warns about', async () => {
+  const filePath = join(mkdtempSync(join(tmpdir(), 'overlap-')), 'accounts.jsonl');
+  const [old, next] = [new AccountStore({ filePath }), new AccountStore({ filePath })];
+  next.create({ email: 'during@example.com', passwordHash: 'h' });
+  old.create({ email: 'after@example.com', passwordHash: 'h' });
+  assert.equal(new AccountStore({ filePath }).findByEmail('during@example.com'), null);
+  const runbook = read('docs/deployment.md');
+  assert.match(runbook, /stop the old process before you start the new one/);
+  assert.match(runbook, /Do not roll back the first release that stores members in Postgres/);
+  assert.match(runbook, /`DATABASE_URL` must be the direct address/);
 });

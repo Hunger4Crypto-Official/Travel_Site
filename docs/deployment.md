@@ -93,6 +93,11 @@ otherwise alerts are checked and notifications delivered N times.
 - With `DATABASE_URL`, members, orders, points, and price watches are stored in Postgres. Append
   `?sslmode=verify-full` when the database is reached over a network you do not
   control.
+- `DATABASE_URL` must be the direct address of the database, not that of a connection pooler. The
+  driver sets `statement_timeout` while it connects, and PgBouncer refuses that by default, so the start
+  stops with `Startup blocked` and `unsupported startup parameter: statement_timeout`. Managed databases often show both addresses: take
+  the one called direct or unpooled. The app keeps a small pool of its own, up to 10 connections per
+  instance.
 - Schema migrations (`src/data/migrations.js`) run at startup, in one
   transaction and under a lock, so instances that start together are safe. The
   database user needs permission to create tables in its schema.
@@ -131,8 +136,8 @@ otherwise alerts are checked and notifications delivered N times.
   orchestrator liveness probe. A failing `/health` should restart the container.
 - `GET /ready` - readiness. Use for the load-balancer / orchestrator readiness
   gate so traffic only routes to instances able to serve.
-- During rolling deploys, wait for `/ready` before shifting traffic to a new
-  instance and before terminating an old one.
+- During rolling deploys (section 8 says when these are safe), wait for `/ready`
+  before shifting traffic to a new instance and before terminating an old one.
 - `node scripts/smokeServer.js http://127.0.0.1:3000` checks a started server from
   its own host: pages, public routes, and malformed requests. CI runs it against
   every image. It expects a server without `API_KEYS`.
@@ -155,17 +160,31 @@ otherwise alerts are checked and notifications delivered N times.
 
 ## 8. Rolling deploy and rollback
 
-- Deploy with a rolling strategy: bring up new instances, wait for `/ready`,
-  drain and stop old ones. Honor SIGTERM/SIGINT; the app closes the server and
-  clears the alert timer on shutdown for a clean drain.
+- **With any `*_FILE` setting, stop the old process before you start the new one.** A process reads
+  its file once and then rewrites all of it, so while two of them share one, each erases what the
+  other saved: members, trips, points, watches, or audit entries. This also applies next to Postgres
+  when `AUDIT_LOG_FILE` is set. (`PRICE_HISTORY_FILE` is only added to, so an overlap loses nothing
+  in it.) `docker compose up` already stops the old container first. Expect a few seconds without
+  service.
+- **Without file settings**, deploy with a rolling strategy: bring up new instances, wait for
+  `/ready`, drain and stop old ones.
+- Honor SIGTERM/SIGINT; the app closes the server and clears the alert timer on
+  shutdown for a clean drain.
 - Keep the previous image tag available and pin deployments to immutable tags
   (a digest or a version), never a moving `latest`.
-- Rollback = redeploy the previous known-good image tag. Because sessions and
-  offers are signed with stable secrets, a rollback does not invalidate them as
-  long as the secrets are unchanged.
+- **Do not roll back the first release that stores members in Postgres; fix it forward.** The version
+  before it ignores `DATABASE_URL` and starts without any members: nobody who joined on the new
+  version could sign in, and accounts opened on the old one would be lost at its next restart. The
+  data in Postgres stays intact. If you must run the old version, block `POST /v1/auth/signup` at the
+  proxy until the new one is back.
+- For later releases, rollback = redeploy the previous known-good image tag, stopping the current
+  process first if there are file settings. Because sessions and offers are signed
+  with stable secrets, a rollback does not invalidate them as long as the secrets
+  are unchanged.
 - Migrations run when the new version starts, so write them in a
-  backward-compatible order (expand, deploy, contract): the previous version
-  keeps running against the new schema during the deploy and after a rollback.
+  backward-compatible order (expand, deploy, contract): from the second Postgres
+  release on, the previous version keeps running against the new schema during the
+  deploy and after a rollback.
 - The compose file no longer starts Redis, which nothing used. An existing
   deployment removes the old container with
   `docker compose up --detach --remove-orphans`.

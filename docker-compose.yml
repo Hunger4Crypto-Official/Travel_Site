@@ -6,8 +6,9 @@
 # a trusted reverse proxy (nginx, Caddy, etc.) on the host that terminates TLS,
 # adds HSTS, and OVERWRITES X-Forwarded-For with the real client IP, then set
 # TRUST_PROXY_HOPS=1. Without that setting every visitor behind the proxy shares
-# one rate limit and one daily allowance of searches and sign-ups; with it but no proxy, a client could forge its address. Change
-# APP_BIND only when the proxy runs on another machine, on a private network.
+# one rate limit and one daily allowance of searches and sign-ups; with it but no
+# proxy, a client could forge its address. Change APP_BIND only when the proxy runs
+# on another machine, on a private network.
 #
 # Compose stops with an error until SESSION_SECRET, OFFER_SIGNING_SECRET, and
 # POSTGRES_PASSWORD are set, in the shell or in a .env file next to this one.

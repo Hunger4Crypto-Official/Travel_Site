@@ -288,7 +288,7 @@ export class TravelEngine {
   // A watch is a saved search; with a threshold it is a price alert. Watches are
   // owner-scoped by the authenticated principal (or 'anonymous' in keyless dev).
 
-  createAlert(type, input = {}, context = {}) {
+  async createAlert(type, input = {}, context = {}) {
     if (!this.alertStore) throw httpError(404, 'Alerts are not enabled', { setting: 'ALERTS_ENABLED' });
     if (!['flights', 'hotels', 'cars'].includes(type)) {
       throw httpError(400, 'Invalid type. Expected one of: flights, hotels, cars', { field: 'type', allowed: ['flights', 'hotels', 'cars'] });
@@ -299,7 +299,7 @@ export class TravelEngine {
     // so the key is always resolvable here.
     const key = priceHistoryKey(type, validated);
     const threshold = parseThreshold(target);
-    const watch = this.alertStore.create({
+    const watch = await this.alertStore.create({
       owner: ownerOf(context),
       type,
       query: validated,
@@ -313,7 +313,7 @@ export class TravelEngine {
     // instead of an empty watch, without asking any provider.
     const found = this.cache.get(stableCacheKey(type, validated));
     if (!found) return publicAlert(watch);
-    return publicAlert(this.alertStore.update(watch.id, this.assessWatch(watch, found).patch));
+    return publicAlert(await this.alertStore.update(watch.id, this.assessWatch(watch, found).patch) ?? watch);
   }
 
   parsePushEndpoint(endpoint) {
@@ -323,16 +323,16 @@ export class TravelEngine {
     return endpoint;
   }
 
-  listAlerts(context = {}) {
+  async listAlerts(context = {}) {
     if (!this.alertStore) throw httpError(404, 'Alerts are not enabled', { setting: 'ALERTS_ENABLED' });
-    const alerts = this.alertStore.list(ownerOf(context)).map(publicAlert);
+    const alerts = (await this.alertStore.list(ownerOf(context))).map(publicAlert);
     return { alerts, count: alerts.length, pushPublicKey: this.pushSender?.publicKey ?? null };
   }
 
-  deleteAlert(id, context = {}) {
+  async deleteAlert(id, context = {}) {
     if (!this.alertStore) throw httpError(404, 'Alerts are not enabled', { setting: 'ALERTS_ENABLED' });
     if (!id) throw httpError(400, 'An alert id is required', { field: 'id' });
-    if (!this.alertStore.remove(id, ownerOf(context))) throw httpError(404, 'Alert not found', { id });
+    if (!await this.alertStore.remove(id, ownerOf(context))) throw httpError(404, 'Alert not found', { id });
     return { deleted: true, id };
   }
 
@@ -343,7 +343,7 @@ export class TravelEngine {
   // first, so all get a turn when the daily search limit cuts a sweep short.
   async checkAlerts() {
     if (!this.alertStore) return { checked: 0, triggered: 0 };
-    const watches = this.alertStore.activeWatches().sort((a, b) => (a.lastCheckedAt || 0) - (b.lastCheckedAt || 0));
+    const watches = (await this.alertStore.activeWatches()).sort((a, b) => (a.lastCheckedAt || 0) - (b.lastCheckedAt || 0));
     let checked = 0;
     let triggered = 0;
     for (const watch of watches) {
@@ -353,14 +353,15 @@ export class TravelEngine {
         const validated = validateQuery(watch.type, watch.query, { maxQueryLength: this.maxQueryLength });
         const found = await this.runCached(watch.type, validated);
         const { patch, best } = this.assessWatch(watch, found);
-        this.alertStore.update(watch.id, patch);
-        if (patch.triggered) {
+        // Null when its owner removed the watch meanwhile: then nobody waits for it.
+        const saved = await this.alertStore.update(watch.id, patch);
+        if (saved && patch.triggered) {
           triggered += 1;
           this.notifyWatch(watch, best);
         }
       } catch (err) {
         // Only a search that can no longer be made ends a watch.
-        this.alertStore.update(watch.id, { active: err.statusCode !== 400, lastCheckedAt: Date.now(), lastError: err.message });
+        await this.alertStore.update(watch.id, { active: err.statusCode !== 400, lastCheckedAt: Date.now(), lastError: err.message });
       }
     }
     if (checked < watches.length) {
@@ -412,7 +413,7 @@ export class TravelEngine {
     this.notifier?.notify(watch.notifyUrl, alertPayload(watch, best)).catch(() => {});
     if (this.pushSender && watch.pushEndpoint) {
       this.pushSender.send(watch.pushEndpoint)
-        .then(({ gone }) => { if (gone) this.alertStore.update(watch.id, { pushEndpoint: null }); })
+        .then(({ gone }) => (gone ? this.alertStore.update(watch.id, { pushEndpoint: null }) : null))
         .catch(() => {});
     }
   }
@@ -555,7 +556,7 @@ function parseThreshold(value) {
 
 // Public projection of a watch: the notify URL and the push endpoint are never
 // echoed back (only whether one is configured), so neither can leak via list/get.
-function publicAlert(watch) {
+export function publicAlert(watch) {
   return {
     id: watch.id,
     type: watch.type,

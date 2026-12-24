@@ -15,7 +15,6 @@ import { ProviderBudget } from './src/engine/providerBudget.js';
 import { ProviderCircuitBreaker } from './src/engine/providerCircuitBreaker.js';
 import { CurrencyConverter } from './src/utils/currency.js';
 import { PriceHistoryStore } from './src/utils/priceHistory.js';
-import { AlertStore } from './src/utils/alertStore.js';
 import { createNotifier } from './src/utils/notifier.js';
 import { createMailer } from './src/utils/mailer.js';
 import { createPushSender } from './src/utils/webPush.js';
@@ -54,9 +53,6 @@ const currencyConverter = config.currencyConversionEnabled
 const priceHistory = config.priceHistoryEnabled
   ? new PriceHistoryStore({ filePath: config.priceHistoryFile, maxEntries: config.priceHistoryMaxEntries })
   : null;
-const alertStore = config.alertsEnabled
-  ? new AlertStore({ filePath: config.alertsFile, maxEntries: config.alertsMaxEntries, maxPerOwner: config.alertsMaxPerOwner })
-  : null;
 const notifier = createNotifier({ enabled: config.alertsWebhooksEnabled, httpsOnly: config.nodeEnv === 'production', logger });
 
 // Push notifications for price watches; null without a VAPID key pair.
@@ -68,7 +64,7 @@ try {
   process.exit(1);
 }
 
-// Members, orders, and points: Postgres when DATABASE_URL is set. A database
+// Members, orders, points, and price watches: Postgres when DATABASE_URL is set. A database
 // that cannot be reached or migrated stops the start, for the same reason.
 let storage;
 try {
@@ -82,6 +78,7 @@ if (storage.kind === 'memory') {
   logger.warn('Members, orders, and points are in memory only and are lost on restart; set DATABASE_URL to keep them');
 }
 
+const alertStore = config.alertsEnabled ? storage.watches : null;
 let accountService = null;
 const accountStore = config.accountsEnabled ? storage.accounts : null;
 if (accountStore) {
@@ -168,7 +165,7 @@ const holidays = createPublicHolidays({ fetchJson, enabled: config.holidaysEnabl
 
 // What a member can download and delete.
 const memberData = accountService
-  ? new MemberData({ accountService, storage, engine, billingService, auditLog, retentionDays: config.orderRetentionDays })
+  ? new MemberData({ accountService, storage, billingService, auditLog, retentionDays: config.orderRetentionDays })
   : null;
 
 // In-trip concierge: weather (Open-Meteo), nearby places (OpenStreetMap

@@ -6,17 +6,16 @@ import { DELETED_OWNER, MemberData } from '../../src/accounts/memberData.js';
 import { createSessionManager } from '../../src/accounts/sessions.js';
 import { AuditLog } from '../../src/observability/auditLog.js';
 import { TravelEngine } from '../../src/engine/travelEngine.js';
-import { AlertStore } from '../../src/utils/alertStore.js';
 import { createScratchDatabase, databaseUrl } from '../helpers/testDatabase.js';
 
 const PASSWORD = 'correct-horse';
 
 async function setup({ databaseUrl: url = null, ...over } = {}) {
   const storage = await createStorage({ databaseUrl: url });
-  const engine = new TravelEngine({ alertStore: new AlertStore() });
+  const engine = new TravelEngine({ alertStore: storage.watches });
   const auditLog = new AuditLog();
   const accountService = new AccountService({ store: storage.accounts, sessions: createSessionManager({ secret: 'member-data-secret' }) });
-  const memberData = new MemberData({ accountService, storage, engine, auditLog, retentionDays: 10, ...over });
+  const memberData = new MemberData({ accountService, storage, auditLog, retentionDays: 10, ...over });
   const join = async (email) => {
     const { token } = await accountService.signup({ email, password: PASSWORD });
     const { user } = await accountService.identify(token);
@@ -24,7 +23,7 @@ async function setup({ databaseUrl: url = null, ...over } = {}) {
     const order = (fields) => storage.orders.create({ owner, type: 'hotels', status: 'confirmed', providerRef: 'r', live: false, passengers: [{ givenName: 'Ada', familyName: 'Lovelace' }], contact: { email }, price: { total: 100, currency: 'USD' }, ...fields });
     await storage.ledger.record({ owner: user.id, type: 'earn', points: 100, balanceAfter: 100 });
     await storage.idempotency.begin(`key-${user.id}`, 'f', owner);
-    engine.createAlert('hotels', { city: 'Lisbon', threshold: 90 }, { principal: owner });
+    await engine.createAlert('hotels', { city: 'Lisbon', threshold: 90 }, { principal: owner });
     auditLog.record({ actor: user.id, action: 'account.signup' });
     auditLog.record({ actor: owner, action: 'order.create' });
     return { user, token, owner, order };
@@ -66,7 +65,8 @@ for (const [kind, open] of kinds) {
     assert.deepEqual(await storage.orders.list(ada.owner), []);
     assert.deepEqual(await storage.ledger.list(ada.user.id), []);
     assert.equal((await storage.idempotency.begin(`key-${ada.user.id}`, 'f')).state, 'new');
-    assert.equal(engine.listAlerts({ principal: ada.owner }).count, 0);
+    assert.equal((await engine.listAlerts({ principal: ada.owner })).count, 0);
+    assert.equal((await storage.watches.activeWatches()).length, 1, "only the other member's watch is left");
     const kept = await storage.orders.get(real.id);
     assert.equal(kept.owner, DELETED_OWNER);
     assert.equal(kept.total, 102);
@@ -74,7 +74,7 @@ for (const [kind, open] of kinds) {
     assert.doesNotMatch(JSON.stringify(kept), /Ada|Lovelace|example\.com/);
 
     assert.equal((await storage.orders.list(bob.owner)).length, 1);
-    assert.equal(engine.listAlerts({ principal: bob.owner }).count, 1);
+    assert.equal((await engine.listAlerts({ principal: bob.owner })).count, 1);
     await storage.close();
     await database.drop();
   });

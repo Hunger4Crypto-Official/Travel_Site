@@ -15,6 +15,7 @@ function goodConfig(overrides = {}) {
     alertsWebhooksEnabled: false,
     bookingEnabled: true,
     loyaltyEnabled: true,
+    alertsEnabled: true,
     databaseUrl: 'postgres://travel@db/travel',
     ...overrides
   };
@@ -95,12 +96,14 @@ test('alert webhooks may be enabled in production', () => {
 
 test('production needs storage that survives a restart', () => {
   const none = productionReadiness(goodConfig({ databaseUrl: null }));
-  assert.deepEqual(none.issues, ['DATABASE_URL must be set in production (or, for a single instance, ACCOUNTS_FILE, ORDERS_FILE, IDEMPOTENCY_FILE, LOYALTY_FILE)']);
+  assert.deepEqual(none.issues, ['DATABASE_URL must be set in production (or, for a single instance, ACCOUNTS_FILE, ORDERS_FILE, IDEMPOTENCY_FILE, LOYALTY_FILE, ALERTS_FILE)']);
   // Only what is still missing is named, and a disabled feature needs nothing.
-  const partial = productionReadiness(goodConfig({ databaseUrl: null, accountsFile: 'a', idempotencyFile: 'i', loyaltyFile: 'l' }));
+  const partial = productionReadiness(goodConfig({ databaseUrl: null, accountsFile: 'a', idempotencyFile: 'i', loyaltyFile: 'l', alertsFile: 'w' }));
   assert.match(partial.issues[0], /for a single instance, ORDERS_FILE\)/);
-  assert.equal(productionReadiness(goodConfig({ databaseUrl: null, accountsFile: 'a', idempotencyFile: 'i', loyaltyFile: 'l', ordersFile: 'o' })).ok, true);
-  assert.equal(productionReadiness(goodConfig({ databaseUrl: null, accountsEnabled: false, bookingEnabled: false })).ok, true);
+  assert.equal(productionReadiness(goodConfig({ databaseUrl: null, accountsFile: 'a', idempotencyFile: 'i', loyaltyFile: 'l', ordersFile: 'o', alertsFile: 'w' })).ok, true);
+  // API key holders can save watches too, so watches need storage without accounts.
+  assert.match(productionReadiness(goodConfig({ databaseUrl: null, accountsEnabled: false, bookingEnabled: false })).issues[0], /ALERTS_FILE\)/);
+  assert.equal(productionReadiness(goodConfig({ databaseUrl: null, accountsEnabled: false, bookingEnabled: false, alertsEnabled: false })).ok, true);
 });
 
 test('assertProductionReady throws on bad config', () => {

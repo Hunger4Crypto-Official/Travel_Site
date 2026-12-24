@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { openSite } from '../browser/site.js';
+import { loadConfig } from '../src/config/env.js';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const unique = (values) => [...new Set(values)].sort();
@@ -85,11 +86,23 @@ test('.env.example has every setting the server reads, no others, and the real d
   }
 });
 
-test('compose passes on only settings the server reads', () => {
+const settingsNamedIn = (text) => unique([...text.matchAll(/`([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?:=[^`]*)?`/g)].map((match) => match[1])).filter((name) => settings.includes(name));
+
+test('compose passes on the settings the launch guides name, and only ones the server reads', () => {
   const app = read('docker-compose.yml').split('\n  app:')[1].split('\n  postgres:')[0];
   const passed = [...app.split('environment:')[1].split('volumes:')[0].matchAll(/^ {6}([A-Z_]+):/gm)].map((match) => match[1]);
   assert.ok(passed.length > 20);
   assert.deepEqual(passed.filter((name) => !settings.includes(name)), []);
+  // Setting one of these in .env, as the guides say, must reach the container.
+  const table = read('docs/deployment.md').split('| Variable | Purpose |')[1].split('\n\n')[0];
+  const named = unique([...settingsNamedIn(read('docs/going-live.md')), ...settingsNamedIn(table)]);
+  assert.ok(named.includes('DEMO_AFFILIATE_ID') && named.includes('ORDER_RETENTION_DAYS'));
+  assert.deepEqual(named.filter((name) => !passed.includes(name)), []);
+});
+
+test('a setting that compose passes on empty has its default', () => {
+  const empty = Object.fromEntries(settings.map((name) => [name, '']));
+  assert.deepEqual(loadConfig(empty), loadConfig({}));
 });
 
 test('the guides name only settings, scripts, and files that exist', () => {

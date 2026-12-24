@@ -22,7 +22,6 @@ import { createWeather } from '../src/enrichment/weather.js';
 import { createLoyaltyService } from '../src/loyalty/index.js';
 import { MockProvider } from '../src/providers/mockProvider.js';
 import { handleRequest } from '../src/routes/router.js';
-import { AlertStore } from '../src/utils/alertStore.js';
 
 const page = (name) => readFileSync(new URL(`../public/${name}`, import.meta.url), 'utf8');
 export const isoAhead = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
@@ -62,7 +61,7 @@ export async function openSite({ providers = [new MockProvider({ name: 'the-trav
   const sent = [];
   const errors = [];
   const logger = { debug() {}, info() {}, warn() {}, error: (...args) => errors.push(args) };
-  const engine = new TravelEngine({ providers, alertStore: new AlertStore(), logger });
+  const engine = new TravelEngine({ providers, alertStore: storage.watches, logger });
   const sessionSecret = 'browser-test-session-secret';
   const server = createServer((req, res) => handleRequest(req, res, deps));
   let port = 0;
@@ -81,7 +80,7 @@ export async function openSite({ providers = [new MockProvider({ name: 'the-trav
   const deps = {
     engine, brand, logger, config, storage, accountService, loyaltyService, billingService, offerSecret, holidays,
     bookingService: createBookingService(config, { loyalty: loyaltyService, offerSecret, store: storage.orders, transaction: storage.transaction }),
-    memberData: new MemberData({ accountService, storage, engine, billingService, retentionDays: 1 }),
+    memberData: new MemberData({ accountService, storage, billingService, retentionDays: 1 }),
     idempotencyStore: storage.idempotency,
     concierge: createConcierge({ weather: createWeather({ fetchJson: upstream, enabled }), places: createPlaces({ fetchJson: upstream, enabled }), guides: createGuides({ fetchJson: upstream, enabled }), holidays }),
     pages: { app: page('app.html'), admin: page('admin.html'), privacy: page('privacy.html'), terms: page('terms.html') },

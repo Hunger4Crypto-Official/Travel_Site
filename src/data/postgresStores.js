@@ -2,13 +2,13 @@
 //
 // Shape mirrors src/billing/paymentGateway.js: a factory that takes an injected
 // query function so it is testable without a live database. The `pg` driver is
-// never imported here; src/data/postgres.js owns the pool and passes in
+// never imported here; src/data/postgresClient.js owns the pool and passes in
 // `query(sql, params) => Promise<{ rows }>`, which speaks Postgres-style
 // positional params ($1, $2, ...).
 //
 // The returned stores share the method surface and camelCase object shapes of
-// the in-memory AccountStore / OrderStore / LoyaltyLedger / IdempotencyStore, which
-// test/data/storeContract.test.js proves against both. Client-facing strings
+// the in-memory AccountStore / OrderStore / LoyaltyLedger / IdempotencyStore /
+// AlertStore, which test/data/storeContract.test.js proves against both. Client-facing strings
 // avoid em dashes on purpose.
 //
 // transaction(fn) needs every statement on one connection, which a pooled query
@@ -19,6 +19,7 @@
 import { randomUUID } from 'node:crypto';
 import { MIGRATIONS } from './migrations.js';
 import { IDEMPOTENCY_TTL_MS } from '../utils/idempotencyStore.js';
+import { DEFAULT_MAX_ENTRIES, DEFAULT_MAX_PER_OWNER, newWatch, ownerFull, storeFull } from '../utils/alertStore.js';
 
 // Any fixed number works; it only has to be the same in every instance, so
 // that two of them starting together do not apply the same migration twice.
@@ -88,6 +89,11 @@ function mapLedgerRow(row) {
   };
 }
 
+// Reconstruct a watch: `data` holds everything but the promoted columns.
+function mapWatchRow(row) {
+  return row ? { ...row.data, id: row.id, owner: row.owner, createdAt: toNumber(row.created_at) } : null;
+}
+
 function httpError(statusCode, message, cause) {
   const err = new Error(message, { cause });
   err.statusCode = statusCode;
@@ -109,7 +115,14 @@ const ACCOUNT_UPDATE_COLUMNS = {
   subscriptionPeriodEnd: 'subscription_period_end'
 };
 
-export function createPostgresStores({ query: runQuery, connect = null, now = () => Date.now(), idFactory = randomUUID }) {
+export function createPostgresStores({
+  query: runQuery,
+  connect = null,
+  now = () => Date.now(),
+  idFactory = randomUUID,
+  maxWatches = DEFAULT_MAX_ENTRIES,
+  maxWatchesPerOwner = DEFAULT_MAX_PER_OWNER
+}) {
   async function query(sql, params) {
     try {
       return await runQuery(sql, params);
@@ -159,7 +172,7 @@ export function createPostgresStores({ query: runQuery, connect = null, now = ()
   }
 
   async function transaction(fn) {
-    return onOneConnection((clientQuery) => fn(createPostgresStores({ query: clientQuery, now, idFactory })));
+    return onOneConnection((clientQuery) => fn(createPostgresStores({ query: clientQuery, now, idFactory, maxWatches, maxWatchesPerOwner })));
   }
 
   const accounts = {
@@ -394,5 +407,53 @@ export function createPostgresStores({ query: runQuery, connect = null, now = ()
     }
   };
 
-  return { accounts, orders, ledger, idempotency, transaction, migrate };
+  const watches = {
+    // The limits keep the sweep affordable. They are checked inside the insert, so
+    // that only requests running at the same moment can pass one by a few.
+    async create(input = {}) {
+      const { id, owner, createdAt, ...data } = newWatch(input, { id: idFactory(), now: now() });
+      const { rows } = await query(
+        `INSERT INTO price_watches (id, owner, data, created_at)
+         SELECT $1::text, $2::text, $3::jsonb, $4::bigint
+         WHERE (SELECT COUNT(*) FROM price_watches WHERE owner = $2::text) < $5::int
+           AND (SELECT COUNT(*) FROM price_watches) < $6::int
+         RETURNING *`,
+        [id, owner, data, createdAt, maxWatchesPerOwner, maxWatches]
+      );
+      if (rows.length > 0) return mapWatchRow(rows[0]);
+      throw (await watches.list(owner)).length >= maxWatchesPerOwner ? ownerFull(maxWatchesPerOwner) : storeFull();
+    },
+
+    async get(id) {
+      const { rows } = await query('SELECT * FROM price_watches WHERE id = $1', [id]);
+      return mapWatchRow(rows[0]);
+    },
+
+    async list(owner) {
+      const { rows } = await query('SELECT * FROM price_watches WHERE owner = $1 ORDER BY created_at DESC', [owner]);
+      return rows.map(mapWatchRow);
+    },
+
+    async activeWatches() {
+      const { rows } = await query("SELECT * FROM price_watches WHERE data->>'active' <> 'false'");
+      return rows.map(mapWatchRow);
+    },
+
+    async update(id, patch = {}) {
+      const { rows } = await query('UPDATE price_watches SET data = data || $2::jsonb WHERE id = $1 RETURNING *', [id, patch]);
+      return mapWatchRow(rows[0]);
+    },
+
+    async remove(id, owner) {
+      const { rows } = await query('DELETE FROM price_watches WHERE id = $1 AND owner = $2 RETURNING id', [id, owner]);
+      return rows.length > 0;
+    },
+
+    async removeOwner(owner) {
+      const { rows } = await query('DELETE FROM price_watches WHERE owner = $1 RETURNING id', [owner]);
+      return rows.length;
+    }
+  };
+
+  return { accounts, orders, ledger, idempotency, watches, transaction, migrate };
 }

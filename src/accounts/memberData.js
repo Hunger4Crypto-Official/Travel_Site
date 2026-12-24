@@ -1,4 +1,5 @@
 import { publicOrder } from '../booking/bookingService.js';
+import { publicAlert } from '../engine/travelEngine.js';
 
 // Who a kept booking belongs to once its member is gone.
 export const DELETED_OWNER = 'deleted-member';
@@ -12,10 +13,9 @@ const DAY_MS = 86400000;
 // reference. Names and contact details are removed from it at once, it is no
 // longer linked to anybody, and it goes after `retentionDays`.
 export class MemberData {
-  constructor({ accountService, storage, engine = null, billingService = null, auditLog = null, retentionDays, now = () => Date.now() }) {
+  constructor({ accountService, storage, billingService = null, auditLog = null, retentionDays, now = () => Date.now() }) {
     this.accountService = accountService;
     this.storage = storage;
-    this.engine = engine;
     this.billingService = billingService;
     this.auditLog = auditLog;
     this.retentionDays = retentionDays;
@@ -24,14 +24,16 @@ export class MemberData {
 
   async export(user) {
     const principal = principalOf(user);
-    const [orders, transactions] = await Promise.all([this.storage.orders.list(principal), this.storage.ledger.list(user.id)]);
+    const [orders, transactions, watches] = await Promise.all([
+      this.storage.orders.list(principal), this.storage.ledger.list(user.id), this.storage.watches.list(principal)
+    ]);
     return {
       exportedAt: new Date(this.now()).toISOString(),
       profile: { ...this.accountService.me(user), updatedAt: user.updatedAt },
       billing: { subscriptionId: user.subscriptionId ?? null, periodEnd: user.subscriptionPeriodEnd ?? null, stripeCustomerId: user.stripeCustomerId ?? null },
       orders: orders.map(publicOrder),
       loyalty: { balance: user.loyaltyPoints ?? 0, transactions },
-      priceWatches: this.engine?.alertStore ? this.engine.listAlerts({ principal }).alerts : [],
+      priceWatches: watches.map(publicAlert),
       activity: this.auditLog ? this.auditLog.list({ limit: Infinity }).filter(({ actor }) => actor === user.id || actor === principal) : []
     };
   }
@@ -46,7 +48,7 @@ export class MemberData {
     // If this fails the account stays, because it is what the member needs to stop the payments.
     await this.endSubscription(user);
 
-    const bookingsKept = await this.storage.transaction(async ({ accounts, orders, ledger, idempotency }) => {
+    const bookingsKept = await this.storage.transaction(async ({ accounts, orders, ledger, idempotency, watches }) => {
       let kept = 0;
       for (const order of await orders.list(principal)) {
         if (order.live) {
@@ -58,10 +60,10 @@ export class MemberData {
       }
       await ledger.removeOwner(user.id);
       await idempotency.removeOwner(principal);
+      await watches.removeOwner(principal);
       await accounts.remove(user.id);
       return kept;
     });
-    this.engine?.alertStore?.removeOwner(principal);
     return { deleted: true, bookingsKept };
   }
 

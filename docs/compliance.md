@@ -151,8 +151,8 @@ A subsequent production-readiness pass then hardened the operational surface:
   horizontally-scaled deployment does not fire duplicate notifications. There is no automatic election.
 - **Prometheus metrics.** `GET /metrics` content-negotiates a Prometheus text exposition
   (`Accept: text/plain` or `?format=prometheus`) alongside the JSON snapshot.
-- **Durable transactional storage.** With `DATABASE_URL` set, accounts, orders, and loyalty are
-  stored in Postgres; a balance change and its ledger entry, or an order and the points it earns,
+- **Durable transactional storage.** With `DATABASE_URL` set, accounts, orders, loyalty, and price watches
+  are stored in Postgres; a balance change and its ledger entry, or an order and the points it earns,
   commit together. Production refuses to start without durable storage. In-memory storage is for
   development, and JSONL files suit a single instance.
 
@@ -190,7 +190,7 @@ whenever something new is stored about a person.
 | Passenger names, contact email and phone, what was booked, prices, trip destination and dates | `orders` table or `ORDERS_FILE`, as plain text | Account deletion. Real bookings then stay without names and contact details, linked to nobody, for `ORDER_RETENTION_DAYS` (7 years) |
 | Copies of booking and payment answers, which can repeat names and contact details | `idempotency_keys` table or `IDEMPOTENCY_FILE` | About a day, or account deletion |
 | Points history | `loyalty_ledger` table or `LOYALTY_FILE` | Account deletion |
-| Price watches: search, target, webhook URL, push address | `ALERTS_FILE` | Removal, or account deletion |
+| Price watches: search, target, webhook URL, push address | `price_watches` table or `ALERTS_FILE` | Removal, or account deletion |
 | Audit log: member id, action, time (no name or email) | `AUDIT_LOG_FILE` | The newest `AUDIT_LOG_MAX_ENTRIES` are kept, also after account deletion |
 | Trip briefings | The member's own browser | Sign-out |
 

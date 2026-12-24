@@ -2,15 +2,17 @@ import { existsSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { writeJsonlAtomic } from './jsonlFile.js';
 
-const DEFAULT_MAX_ENTRIES = 1000;
-const DEFAULT_MAX_PER_OWNER = 25;
+export const DEFAULT_MAX_ENTRIES = 1000;
+export const DEFAULT_MAX_PER_OWNER = 25;
 const VALID_TYPES = new Set(['flights', 'hotels', 'cars']);
 
 // Persistent, owner-scoped store of "watches". A watch is a saved search;
 // when it carries a finite threshold it is a price alert the background sweep
 // can trigger. In-memory by default; pass filePath for zero-dependency JSONL
 // persistence. Persistence is best-effort: a failing write records
-// this.lastPersistError but never breaks the in-memory mutation.
+// this.lastPersistError but never breaks the in-memory mutation. With
+// DATABASE_URL, the store of the same shape in src/data/postgresStores.js is
+// used instead.
 export class AlertStore {
   constructor({ filePath = null, maxEntries = DEFAULT_MAX_ENTRIES, maxPerOwner = DEFAULT_MAX_PER_OWNER, now = () => Date.now(), idFactory = randomUUID } = {}) {
     this.filePath = filePath;
@@ -51,44 +53,11 @@ export class AlertStore {
   }
 
   create(input = {}) {
-    const type = input.type;
-    if (!VALID_TYPES.has(type)) {
-      throw httpError(400, `type must be one of flights, hotels, cars (got ${JSON.stringify(type)})`);
-    }
-    let threshold = null;
-    if (input.threshold !== undefined && input.threshold !== null) {
-      if (!Number.isFinite(input.threshold) || input.threshold < 0) {
-        throw httpError(400, 'threshold must be a finite non-negative number');
-      }
-      threshold = input.threshold;
-    }
-    const owner = typeof input.owner === 'string' ? input.owner : 'anonymous';
+    const watch = newWatch(input, { id: this.idFactory(), now: this.now() });
     // A full store turns new watches away. It never removes one to make room,
     // because that one belongs to somebody else.
-    if (this.list(owner).length >= this.maxPerOwner) {
-      throw httpError(409, `You can keep up to ${this.maxPerOwner} watches. Remove one to add another.`);
-    }
-    if (this.watches.size >= this.maxEntries) {
-      throw Object.assign(httpError(503, 'No more watches can be saved right now. Please try again later.'), { expose: true });
-    }
-    const watch = {
-      id: this.idFactory(),
-      owner,
-      type,
-      query: input.query && typeof input.query === 'object' ? input.query : {},
-      key: typeof input.key === 'string' ? input.key : null,
-      threshold,
-      currency: typeof input.currency === 'string' ? input.currency : null,
-      notifyUrl: typeof input.notifyUrl === 'string' ? input.notifyUrl : null,
-      pushEndpoint: typeof input.pushEndpoint === 'string' ? input.pushEndpoint : null,
-      createdAt: this.now(),
-      active: true,
-      lastPrice: null,
-      lastPriceAt: null,
-      triggered: false,
-      lastTriggeredAt: null,
-      lastCheckedAt: null
-    };
+    if (this.list(watch.owner).length >= this.maxPerOwner) throw ownerFull(this.maxPerOwner);
+    if (this.watches.size >= this.maxEntries) throw storeFull();
     this.watches.set(watch.id, watch);
     this.persist();
     return watch;
@@ -144,6 +113,47 @@ export class AlertStore {
       this.lastPersistError = err.message;
     }
   }
+}
+
+// A complete new watch from what the caller sent, or a 400.
+export function newWatch(input, { id, now }) {
+  const type = input.type;
+  if (!VALID_TYPES.has(type)) {
+    throw httpError(400, `type must be one of flights, hotels, cars (got ${JSON.stringify(type)})`);
+  }
+  let threshold = null;
+  if (input.threshold !== undefined && input.threshold !== null) {
+    if (!Number.isFinite(input.threshold) || input.threshold < 0) {
+      throw httpError(400, 'threshold must be a finite non-negative number');
+    }
+    threshold = input.threshold;
+  }
+  return {
+    id,
+    owner: typeof input.owner === 'string' ? input.owner : 'anonymous',
+    type,
+    query: input.query && typeof input.query === 'object' ? input.query : {},
+    key: typeof input.key === 'string' ? input.key : null,
+    threshold,
+    currency: typeof input.currency === 'string' ? input.currency : null,
+    notifyUrl: typeof input.notifyUrl === 'string' ? input.notifyUrl : null,
+    pushEndpoint: typeof input.pushEndpoint === 'string' ? input.pushEndpoint : null,
+    createdAt: now,
+    active: true,
+    lastPrice: null,
+    lastPriceAt: null,
+    triggered: false,
+    lastTriggeredAt: null,
+    lastCheckedAt: null
+  };
+}
+
+export function ownerFull(maxPerOwner) {
+  return httpError(409, `You can keep up to ${maxPerOwner} watches. Remove one to add another.`);
+}
+
+export function storeFull() {
+  return Object.assign(httpError(503, 'No more watches can be saved right now. Please try again later.'), { expose: true });
 }
 
 function httpError(statusCode, message) {

@@ -502,12 +502,12 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
       if (throttled(writeLimiter, principal)) return;
       if (req.method === 'POST') {
         const body = await readJsonBody(req);
-        return ok(201, engine.createAlert(body.type, body, { principal }), { principal });
+        return ok(201, await engine.createAlert(body.type, body, { principal }), { principal });
       }
       if (req.method === 'DELETE') {
-        return ok(200, engine.deleteAlert(query.id, { principal }), { principal });
+        return ok(200, await engine.deleteAlert(query.id, { principal }), { principal });
       }
-      return ok(200, engine.listAlerts({ principal }), { principal });
+      return ok(200, await engine.listAlerts({ principal }), { principal });
     }
 
     // The app reports that a traveler followed an offer to the provider site.

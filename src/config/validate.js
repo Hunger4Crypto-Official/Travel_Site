@@ -25,13 +25,14 @@ export function productionReadiness(config) {
   }
 
   // Without storage that survives a restart, every deploy would silently erase
-  // members, orders, and points. The files suit a single instance only.
+  // members, orders, points, and price watches. The files suit a single instance only.
   if (!config.databaseUrl) {
     const missing = [
       ['ACCOUNTS_FILE', config.accountsEnabled, config.accountsFile],
       ['ORDERS_FILE', config.bookingEnabled, config.ordersFile],
       ['IDEMPOTENCY_FILE', config.bookingEnabled || config.accountsEnabled, config.idempotencyFile],
-      ['LOYALTY_FILE', config.accountsEnabled && config.loyaltyEnabled, config.loyaltyFile]
+      ['LOYALTY_FILE', config.accountsEnabled && config.loyaltyEnabled, config.loyaltyFile],
+      ['ALERTS_FILE', config.alertsEnabled, config.alertsFile]
     ].filter(([, enabled, file]) => enabled && !file).map(([name]) => name);
     if (missing.length > 0) {
       issues.push(`DATABASE_URL must be set in production (or, for a single instance, ${missing.join(', ')})`);

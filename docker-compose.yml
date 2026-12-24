@@ -13,6 +13,9 @@
 # POSTGRES_PASSWORD are set, in the shell or in a .env file next to this one.
 # `openssl rand -hex 32` makes a good value for each. The password becomes part
 # of a URL, so keep it to letters and digits.
+#
+# The app receives only the settings listed under `environment` below. To use
+# another one from .env.example, add a line for it there.
 
 services:
   app:
@@ -24,10 +27,9 @@ services:
       NODE_ENV: production
       PORT: 3000
       # Connection strings point at the sibling services on the compose network.
-      # Members, orders, and points are stored here; migrations run at startup.
+      # Members, orders, points, and price watches are stored here; migrations run at startup.
       DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-travel}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-travel}}
       # The rest of what must survive a restart is kept on the app-data volume.
-      ALERTS_FILE: /app/data/alerts.jsonl
       PRICE_HISTORY_FILE: /app/data/price-history.jsonl
       AUDIT_LOG_FILE: /app/data/audit.jsonl
       # Secrets - set stable values in production (do not rely on defaults).
@@ -43,10 +45,22 @@ services:
       TRAVELPAYOUTS_TOKEN: ${TRAVELPAYOUTS_TOKEN:-}
       TRAVELPAYOUTS_MARKER: ${TRAVELPAYOUTS_MARKER:-}
       RAPIDAPI_KEY: ${RAPIDAPI_KEY:-}
+      # Set one of these only when that API has a key of its own.
+      AERODATABOX_RAPIDAPI_KEY: ${AERODATABOX_RAPIDAPI_KEY:-}
+      SKYSCRAPPER_RAPIDAPI_KEY: ${SKYSCRAPPER_RAPIDAPI_KEY:-}
+      BOOKINGCOM_RAPIDAPI_KEY: ${BOOKINGCOM_RAPIDAPI_KEY:-}
+      CARRENTAL_RAPIDAPI_KEY: ${CARRENTAL_RAPIDAPI_KEY:-}
+      # Partner id for Booking.com and Skyscanner links: without it they earn nothing.
+      DEMO_AFFILIATE_ID: ${DEMO_AFFILIATE_ID:-}
+      # One currency for all prices, so that offers can be compared.
+      CURRENCY_CONVERSION_ENABLED: ${CURRENCY_CONVERSION_ENABLED:-}
+      BASE_CURRENCY: ${BASE_CURRENCY:-}
       # Password reset emails, and the address on the privacy and terms pages.
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       EMAIL_FROM: ${EMAIL_FROM:-}
       CONTACT_EMAIL: ${CONTACT_EMAIL:-}
+      # Days to keep the record of a real booking after its member is gone (default 2557).
+      ORDER_RETENTION_DAYS: ${ORDER_RETENTION_DAYS:-}
       # Booking / supplier credentials.
       DUFFEL_TOKEN: ${DUFFEL_TOKEN}
       HOTELBEDS_API_KEY: ${HOTELBEDS_API_KEY}

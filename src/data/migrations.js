@@ -80,5 +80,19 @@ CREATE INDEX IF NOT EXISTS idempotency_keys_created_idx ON idempotency_keys (cre
     // their account must be able to take them along.
     id: '004_idempotency_owner',
     sql: 'ALTER TABLE idempotency_keys ADD COLUMN IF NOT EXISTS owner TEXT;'
+  },
+  {
+    // Watches were kept in a file of one instance, or lost on restart without it.
+    id: '005_price_watches',
+    sql: `
+CREATE TABLE IF NOT EXISTS price_watches (
+  id TEXT PRIMARY KEY,
+  owner TEXT NOT NULL,
+  data JSONB NOT NULL,
+  created_at BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS price_watches_owner_idx ON price_watches (owner);
+`
   }
 ];

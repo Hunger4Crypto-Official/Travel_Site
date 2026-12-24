@@ -2,6 +2,9 @@
 // differently in memory and in Postgres is a bug that only production would see.
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createStorage } from '../../src/data/storage.js';
 import { MIGRATIONS } from '../../src/data/migrations.js';
 import { AccountService } from '../../src/accounts/accountService.js';
@@ -14,7 +17,8 @@ import { createDuffelAdapter } from '../../src/booking/duffelAdapter.js';
 import { fakeStripe } from '../helpers/fakeStripe.js';
 import { createScratchDatabase, skipWithoutDatabase } from '../helpers/testDatabase.js';
 
-const memoryConfig = { databaseUrl: null };
+const watchLimits = { alertsMaxEntries: 5, alertsMaxPerOwner: 2 };
+const memoryConfig = { databaseUrl: null, ...watchLimits };
 let emails = 0;
 const email = () => `member${(emails += 1)}@example.com`;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 2)); // distinct createdAt values
@@ -126,6 +130,42 @@ function contract(name, open, options = {}) {
       await idempotency.begin(refused, 'f1');
       await idempotency.release(refused);
       assert.deepEqual(await idempotency.begin(refused, 'f1'), { state: 'new' });
+    });
+
+    test('watches: create, list newest first by owner, update, limit, and remove', async () => {
+      const { watches } = storage;
+      const owner = `user:${email()}`;
+      const search = { type: 'hotels', query: { city: 'Lisbon' }, key: 'k', threshold: 90.5, currency: 'EUR', notifyUrl: 'https://a.example/x', pushEndpoint: 'https://b.example/y' };
+      const first = await watches.create({ owner, ...search });
+      assert.deepEqual(first, {
+        id: first.id, owner, ...search, createdAt: first.createdAt, active: true, lastPrice: null,
+        lastPriceAt: null, triggered: false, lastTriggeredAt: null, lastCheckedAt: null
+      });
+      assert.equal(typeof first.createdAt, 'number');
+      assert.deepEqual(await watches.get(first.id), first);
+      assert.equal(await watches.get('missing'), null);
+      await assert.rejects(async () => watches.create({ owner, type: 'cruises' }), (err) => err.statusCode === 400);
+      await tick();
+      const second = await watches.create({ owner, type: 'cars' });
+      assert.deepEqual((await watches.list(owner)).map((watch) => watch.id), [second.id, first.id]);
+      await assert.rejects(async () => watches.create({ owner, type: 'cars' }), (err) => err.statusCode === 409 && /up to 2 watches/.test(err.message));
+
+      assert.deepEqual(await watches.update(first.id, { lastPrice: 80, triggered: true }), { ...first, lastPrice: 80, triggered: true });
+      assert.equal(await watches.update('missing', { active: false }), null);
+      await watches.update(second.id, { active: false });
+      const active = (await watches.activeWatches()).map((watch) => watch.id);
+      assert.ok(active.includes(first.id) && !active.includes(second.id));
+
+      const others = [1, 2, 3].map(() => `user:${email()}`);
+      for (const other of others) await watches.create({ owner: other, type: 'cars' });
+      await assert.rejects(async () => watches.create({ owner: 'user:late', type: 'cars' }), (err) => err.statusCode === 503 && err.expose);
+
+      assert.equal(await watches.remove(first.id, others[0]), false, 'only the owner can remove a watch');
+      assert.equal(await watches.remove(first.id, owner), true);
+      assert.equal(await watches.removeOwner(owner), 1);
+      assert.equal(await watches.removeOwner(owner), 0);
+      assert.equal((await watches.list(others[0])).length, 1);
+      for (const other of others) await watches.removeOwner(other);
     });
 
     test('one member can be removed from every store without touching another', async () => {
@@ -245,7 +285,7 @@ contract('in-memory', async () => {
 
 contract('Postgres', async () => {
   const database = await createScratchDatabase();
-  const storage = await createStorage({ databaseUrl: database.url });
+  const storage = await createStorage({ databaseUrl: database.url, ...watchLimits });
   return { storage, release: async () => { await storage.close(); await database.drop(); } };
 }, { skip: skipWithoutDatabase });
 
@@ -314,6 +354,40 @@ describe('Postgres only', { skip: skipWithoutDatabase }, () => {
     assert.ok(warnings.includes('Database connection lost'));
     assert.deepEqual(await storage.check(), { ok: true });
     await storage.close();
+    await database.drop();
+  });
+});
+
+describe('store files next to DATABASE_URL', { skip: skipWithoutDatabase }, () => {
+  test('stop the start while the database has no members, and are named as ignored after that', async () => {
+    const database = await createScratchDatabase();
+    const dir = mkdtempSync(join(tmpdir(), 'storage-'));
+    const path = (name) => join(dir, name);
+    const member = { email: 'ada@example.com', passwordHash: 'h' };
+    const files = await createStorage({ accountsFile: path('a'), alertsFile: path('w') });
+    files.accounts.create(member);
+    files.watches.create({ owner: 'user:1', type: 'cars' });
+    const before = readFileSync(path('a'), 'utf8');
+
+    const warnings = [];
+    const logger = { info() {}, warn: (...args) => warnings.push(args) };
+    const open = (config) => createStorage({ databaseUrl: database.url, ...config }, { logger });
+    const moved = { accountsFile: path('a'), alertsFile: path('w'), ordersFile: path('missing'), idempotencyFile: path('i') };
+    await assert.rejects(() => open(moved), /without members, but there are records in ACCOUNTS_FILE, ALERTS_FILE\. .*docs\/deployment\.md/);
+    assert.equal(readFileSync(path('a'), 'utf8'), before, 'the files are left alone');
+    assert.deepEqual(warnings, []);
+
+    // Settings whose files hold nothing are only named.
+    await (await open({ ordersFile: path('missing') })).close();
+    assert.deepEqual(warnings.pop(), ['These settings are ignored because DATABASE_URL is set', { settings: ['ORDERS_FILE'] }]);
+    const fresh = await open({});
+    assert.deepEqual(warnings, []);
+    await fresh.accounts.create(member);
+    await fresh.close();
+
+    await (await open(moved)).close();
+    assert.deepEqual(warnings.pop()[1].settings, ['ACCOUNTS_FILE', 'ORDERS_FILE', 'ALERTS_FILE', 'IDEMPOTENCY_FILE']);
+    rmSync(dir, { recursive: true, force: true });
     await database.drop();
   });
 });

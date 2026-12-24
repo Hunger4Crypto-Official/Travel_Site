@@ -14,7 +14,7 @@ which invalidates sessions and in-flight offers on every restart.
 
 | Variable | Purpose |
 | --- | --- |
-| `DATABASE_URL` | Postgres connection string for members, orders, and points. Required in production unless the JSONL files below are set. |
+| `DATABASE_URL` | Postgres connection string for members, orders, points, and price watches. Required in production unless the JSONL files below are set. |
 | `SESSION_SECRET` | Signs stateless session cookies. Must be stable across restarts and identical on every instance, or logins break. |
 | `OFFER_SIGNING_SECRET` | Signs bookable search offers so a client cannot tamper with a price or fabricate an offer at checkout. Must be stable and shared across instances. |
 | `STRIPE_SECRET_KEY` | Stripe key for membership billing. Not needed yet: production refuses to charge until `docs/going-live.md` is done. |
@@ -22,6 +22,8 @@ which invalidates sessions and in-flight offers on every restart.
 | `STRIPE_PRICE_SILVER` / `STRIPE_PRICE_GOLD` | Stripe Price ids for the membership tiers. The amounts must match `src/accounts/membership.js`, which is what members are shown. |
 | `APP_URL` | Public address of the web app. Stripe sends members back to it after paying, and password reset emails link to it. |
 | `RESEND_API_KEY` / `EMAIL_FROM` | Sends password reset emails through Resend, from a domain verified there. Without them, members who forget their password are told that it cannot be reset here. |
+| `DEMO_AFFILIATE_ID` | Partner id in Booking.com and Skyscanner links. Without it those links earn no commission; see `docs/going-live.md`. |
+| `ORDER_RETENTION_DAYS` | How long the record of a real booking stays, without names, after its member deleted the account. Default 2557 (7 years), which `/privacy` states. |
 | `CONTACT_EMAIL` | Address shown on the privacy and terms pages. Without it those pages name nobody. |
 | `DUFFEL_TOKEN` | Flight booking credential (Duffel). Not needed yet: production refuses bookings until the adapter is finished. |
 | `HOTELBEDS_API_KEY` / `HOTELBEDS_SECRET` | Hotel content credentials. They enable hotel search; bookings stay refused, as above. |
@@ -34,6 +36,10 @@ which invalidates sessions and in-flight offers on every restart.
 
 Provider keys (RapidAPI, Travelpayouts, etc.) are optional and only enable the
 corresponding upstream. See `.env.example` for the full catalog.
+
+`docker-compose.yml` passes the app only the settings listed under its `environment`: everything in
+the table above and the most used optional ones. A setting that is only in `.env` never reaches the
+container. To use another one, add a line for it there, in the form `NAME: ${NAME:-}`.
 
 Store secrets in your platform's secret manager. Do not bake them into the
 image or commit a real `.env`.
@@ -71,14 +77,14 @@ The background price-alert sweep (`ALERTS_CHECK_INTERVAL_MS`) runs inside the
 app process. If you run multiple app instances, ONLY ONE should run the sweep,
 otherwise alerts are checked and notifications delivered N times.
 
-- Set `ALERTS_SWEEP_LEADER=false` on every instance but one. Watches are kept in a
-  file of one instance (`ALERTS_FILE`), so send `/v1/alerts` to that instance.
+- Set `ALERTS_SWEEP_LEADER=false` on every instance but one. With `DATABASE_URL` all
+  instances share the watches, so any of them can answer `/v1/alerts`.
 - Rate limits, provider budgets, caches, and price history are per instance too.
   Prefer one larger instance until these have shared storage.
 
 ## 5. Postgres storage, backups, and tested restore
 
-- `DATABASE_URL` moves members, orders, and points into Postgres. Append
+- With `DATABASE_URL`, members, orders, points, and price watches are stored in Postgres. Append
   `?sslmode=verify-full` when the database is reached over a network you do not
   control.
 - Schema migrations (`src/data/migrations.js`) run at startup, in one
@@ -88,11 +94,20 @@ otherwise alerts are checked and notifications delivered N times.
   `Startup blocked` in the log. While running, `GET /ready` returns 503 when the
   database stops answering.
 - For a single instance without Postgres, set `ACCOUNTS_FILE`, `ORDERS_FILE`,
-  `LOYALTY_FILE`, and `IDEMPOTENCY_FILE` to paths in a mounted directory (not single mounted files:
+  `LOYALTY_FILE`, `ALERTS_FILE`, and `IDEMPOTENCY_FILE` to paths in a mounted directory (not single mounted files:
   each write replaces the file). Never share those files between instances.
-- Price alerts, price history, and the audit log are kept in files
-  (`ALERTS_FILE`, `PRICE_HISTORY_FILE`, `AUDIT_LOG_FILE`); without them they
-  are lost on restart. The compose file puts them on the `app-data` volume.
+- **Moving from files to Postgres.** With `DATABASE_URL` set those files are not read, and what they
+  hold is not copied into the database. The log names each file setting that is ignored. When such a
+  file has records and the database has no members, the start stops with `Startup blocked`, because
+  everybody would find their account, trips, and points gone. Then choose one:
+  - Keep the files: unset `DATABASE_URL`. Nothing in them was changed.
+  - Start with an empty database: unset the file settings. Members have to sign up again, so tell them
+    first, and keep the files, which hold the record of real bookings.
+  - Carry the records over: there is no tool for this, so it takes a script of your own. Each line of a
+    file is one JSON record, and `src/data/migrations.js` has the tables, which the first start on the
+    empty database (with the file settings unset) creates.
+- Price history and the audit log are kept in files (`PRICE_HISTORY_FILE`,
+  `AUDIT_LOG_FILE`) either way; without them they are lost on restart. The compose file puts them on the `app-data` volume.
 - Take automated, scheduled backups (managed snapshots or `pg_dump`) and ship
   them off-host to durable storage.
 - Encrypt backups at rest and enforce a retention policy.

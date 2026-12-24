@@ -40,7 +40,8 @@ commitments and enforces each one in the API contract:
   (FTC junk-fee rule, dark-patterns enforcement, click-to-cancel, membership-club red flags, PCI and
   Seller-of-Travel scope).
 - **`ranking: { basis, paidPlacement: false }`** is published on every search response.
-- **Price memory**: every search records the cheapest *real* price (demo data is never recorded).
+- **Price memory**: every search records the cheapest *real* price (never demo data, and never from offers
+  in several currencies, which cannot be compared).
   Once 3+ samples exist, responses carry `priceContext` ("current $289 is 12% below the 30-day
   average") with a +/-5% band so tiny wobbles read as "near average", not hype. Only like is compared
   with like: same party, cabin, one-way or return, stay or rental length, and month of travel. History
@@ -88,9 +89,9 @@ key (API keys remain for programmatic clients and the ops-only `/ready` and `/me
 - **Membership tiers** ship as a catalog (`src/accounts/membership.js`): Explorer (free), Voyager,
   and Globetrotter. Paid tiers earn more loyalty points, and Globetrotter pays no booking service
   fee. Nothing else is sold: there are no member-only rates, support tiers, or human concierge.
-- **Persistence:** set `DATABASE_URL` and members, orders, and points live in Postgres. Without it
+- **Persistence:** set `DATABASE_URL` and members, orders, points, and price watches live in Postgres. Without it
   they are in memory, or in JSONL files for a single instance (`ACCOUNTS_FILE`, `ORDERS_FILE`,
-  `LOYALTY_FILE`, `IDEMPOTENCY_FILE`). Production refuses to start with neither.
+  `LOYALTY_FILE`, `ALERTS_FILE`, `IDEMPOTENCY_FILE`). Production refuses to start with neither.
 - **Your data:** `GET /v1/me/export` downloads everything stored about a member, and
   `POST /v1/me/delete` (which asks for the password) removes it. A paid plan is ended first. The record
   of a real booking stays without names and contact details for `ORDER_RETENTION_DAYS`. Both are
@@ -201,7 +202,8 @@ community sources, and the PWA ships a dedicated mobile-first **Concierge** tab 
 - **Weather** for the next days (Open-Meteo, which also provides the geocoding).
 - **Nearby places** by category: see, eat, cafe, drink, park (OpenStreetMap via Overpass, with
   opening hours, website, "open in map" links, and ODbL attribution).
-- **A destination guide** intro with a link to the full article (Wikivoyage, CC BY-SA attribution).
+- **A destination guide** intro with a link to the full article (Wikivoyage, CC BY-SA attribution),
+  for the town that was picked when several share a name.
 - **Upcoming public holidays** in the destination country, across the turn of the year (Nager.Date), because closed museums
   are the kind of surprise a club should catch for you. With `from` and `to`, the holidays during the
   stay are listed separately and the forecast reaches 10 days.
@@ -245,13 +247,14 @@ money-handling service needs:
   to the real reverse-proxy depth, so the socket address (which a client cannot forge) is the key.
 - **Two sign-in limits.** One per client address, and one per account (`LOGIN_FAILURE_LIMIT` wrong
   passwords, then one try per minute) that holds even when guesses come from many addresses.
+  `.env.example` describes what that costs a member whose address is being guessed at.
 - **Fail-fast config.** In production the server refuses to boot without a session/offer secret, with
   a too-short secret, with live Stripe but no webhook secret, or with wildcard CORS plus cookies.
 - **One alert sweep.** Set `ALERTS_SWEEP_LEADER=false` on every instance but one, so that scaled
   deployments do not send duplicate notifications. Instances do not elect a leader themselves.
 - **Prometheus metrics.** `GET /metrics` serves a Prometheus text exposition on
   `Accept: text/plain` or `?format=prometheus`, and JSON otherwise.
-- **Durable storage.** With `DATABASE_URL` set, accounts, orders, and loyalty are stored in Postgres
+- **Durable storage.** With `DATABASE_URL` set, accounts, orders, loyalty, and price watches are stored in Postgres
   (`src/data/`). Migrations run at startup under a lock, a database that cannot be reached stops the
   start, and `/ready` reports storage health. See `docs/deployment.md`.
 

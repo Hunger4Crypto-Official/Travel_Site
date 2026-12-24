@@ -636,9 +636,9 @@ function alertEngine(providers, { cache = new MemoryCache({ maxEntries: 0 }), ..
   return { engine, store };
 }
 
-test('createAlert stores an owner-scoped watch and never echoes the notify URL', () => {
+test('createAlert stores an owner-scoped watch and never echoes the notify URL', async () => {
   const { engine } = alertEngine([new MockProvider({ name: 'demo' })]);
-  const alert = engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30), threshold: '250', notifyUrl: 'https://hooks.example/x' }, { principal: 'api-key:abc' });
+  const alert = await engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30), threshold: '250', notifyUrl: 'https://hooks.example/x' }, { principal: 'api-key:abc' });
 
   assert.equal(alert.id, 'a1');
   assert.equal(alert.type, 'flights');
@@ -649,48 +649,48 @@ test('createAlert stores an owner-scoped watch and never echoes the notify URL',
   assert.equal(alert.notifyUrl, undefined); // the webhook URL is never returned
 });
 
-test('createAlert resolves the alert currency from input, base currency, or USD', () => {
+test('createAlert resolves the alert currency from input, base currency, or USD', async () => {
   // Explicit input currency wins.
   const a = alertEngine([new MockProvider({ name: 'demo' })]);
-  assert.equal(a.engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30), currency: 'eur' }, {}).currency, 'EUR');
+  assert.equal((await a.engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30), currency: 'eur' }, {})).currency, 'EUR');
 
   // Else the engine's base currency.
   const b = alertEngine([new MockProvider({ name: 'demo' })], { baseCurrency: 'GBP' });
-  assert.equal(b.engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30) }, {}).currency, 'GBP');
+  assert.equal((await b.engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30) }, {})).currency, 'GBP');
 
   // Else USD (no input currency, no base currency, empty principal -> anonymous owner).
   const c = alertEngine([new MockProvider({ name: 'demo' })]);
-  const anon = c.engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30) }, {});
+  const anon = await c.engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30) }, {});
   assert.equal(anon.currency, 'USD');
-  assert.throws(() => c.engine.createAlert('flights', { from: 'LAX', to: 'JFK', currency: 'dollars' }, {}), (e) => e.statusCode === 400 && /Invalid currency/.test(e.message));
-  assert.equal(c.engine.listAlerts({}).alerts[0].id, anon.id); // owned by 'anonymous'
+  await assert.rejects(() => c.engine.createAlert('flights', { from: 'LAX', to: 'JFK', currency: 'dollars' }, {}), (e) => e.statusCode === 400 && /Invalid currency/.test(e.message));
+  assert.equal((await c.engine.listAlerts({})).alerts[0].id, anon.id); // owned by 'anonymous'
 });
 
-test('createAlert validates enablement, type, watchability, and threshold', () => {
+test('createAlert validates enablement, type, watchability, and threshold', async () => {
   const { engine } = alertEngine([new MockProvider({ name: 'demo' })]);
-  assert.throws(() => engine.createAlert('cruises', {}, {}), (e) => e.statusCode === 400 && /Invalid type/.test(e.message));
-  assert.throws(() => engine.createAlert('flights', { from: 'LAX' }, {}), /Missing required query parameter/);
-  assert.throws(() => engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30), threshold: '-5' }, {}), (e) => e.statusCode === 400 && /threshold/.test(e.message));
+  await assert.rejects(() => engine.createAlert('cruises', {}, {}), (e) => e.statusCode === 400 && /Invalid type/.test(e.message));
+  await assert.rejects(() => engine.createAlert('flights', { from: 'LAX' }, {}), /Missing required query parameter/);
+  await assert.rejects(() => engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30), threshold: '-5' }, {}), (e) => e.statusCode === 400 && /threshold/.test(e.message));
 
   const noStore = new TravelEngine({ providers: [] });
-  assert.throws(() => noStore.createAlert('flights', { from: 'LAX', to: 'JFK' }, {}), (e) => e.statusCode === 404);
-  assert.throws(() => noStore.listAlerts({}), (e) => e.statusCode === 404);
-  assert.throws(() => noStore.deleteAlert('x', {}), (e) => e.statusCode === 404);
+  await assert.rejects(() => noStore.createAlert('flights', { from: 'LAX', to: 'JFK' }, {}), (e) => e.statusCode === 404);
+  await assert.rejects(() => noStore.listAlerts({}), (e) => e.statusCode === 404);
+  await assert.rejects(() => noStore.deleteAlert('x', {}), (e) => e.statusCode === 404);
 });
 
-test('listAlerts and deleteAlert are scoped to the owner', () => {
+test('listAlerts and deleteAlert are scoped to the owner', async () => {
   const { engine } = alertEngine([new MockProvider({ name: 'demo' })]);
-  const mine = engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30) }, { principal: 'me' });
-  engine.createAlert('flights', { from: 'SFO', to: 'JFK', date: isoIn(30) }, { principal: 'other' });
+  const mine = await engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30) }, { principal: 'me' });
+  await engine.createAlert('flights', { from: 'SFO', to: 'JFK', date: isoIn(30) }, { principal: 'other' });
 
-  assert.equal(engine.listAlerts({ principal: 'me' }).count, 1);
-  assert.equal(engine.listAlerts({ principal: 'me' }).alerts[0].id, mine.id);
+  assert.equal((await engine.listAlerts({ principal: 'me' })).count, 1);
+  assert.equal((await engine.listAlerts({ principal: 'me' })).alerts[0].id, mine.id);
 
   // Another owner cannot delete my alert.
-  assert.throws(() => engine.deleteAlert(mine.id, { principal: 'other' }), (e) => e.statusCode === 404);
-  assert.throws(() => engine.deleteAlert('', { principal: 'me' }), (e) => e.statusCode === 400);
-  assert.deepEqual(engine.deleteAlert(mine.id, { principal: 'me' }), { deleted: true, id: mine.id });
-  assert.equal(engine.listAlerts({ principal: 'me' }).count, 0);
+  await assert.rejects(() => engine.deleteAlert(mine.id, { principal: 'other' }), (e) => e.statusCode === 404);
+  await assert.rejects(() => engine.deleteAlert('', { principal: 'me' }), (e) => e.statusCode === 400);
+  assert.deepEqual(await engine.deleteAlert(mine.id, { principal: 'me' }), { deleted: true, id: mine.id });
+  assert.equal((await engine.listAlerts({ principal: 'me' })).count, 0);
 });
 
 test('checkAlerts records prices, fires once on crossing the threshold, and notifies', async () => {
@@ -699,7 +699,7 @@ test('checkAlerts records prices, fires once on crossing the threshold, and noti
   const { engine, store } = alertEngine([
     new FixedPriceProvider('cheap', [{ id: 'c1', type: 'flights', price: { amount: 200, total: 200, currency: 'USD' }, freshness: 'live' }])
   ], { notifier });
-  const alert = engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30), threshold: 250, notifyUrl: 'https://hooks.example/x' }, { principal: 'me' });
+  const alert = await engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30), threshold: 250, notifyUrl: 'https://hooks.example/x' }, { principal: 'me' });
 
   const first = await engine.checkAlerts();
   assert.deepEqual(first, { checked: 1, triggered: 1 });
@@ -720,7 +720,7 @@ test('checkAlerts swallows a notifier rejection without failing the sweep', asyn
   const { engine } = alertEngine([
     new FixedPriceProvider('cheap', [{ id: 'c1', type: 'flights', price: { amount: 100, total: 100, currency: 'USD' }, freshness: 'live' }])
   ], { notifier });
-  engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30), threshold: 200, notifyUrl: 'https://hooks.example/x' }, { principal: 'me' });
+  await engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30), threshold: 200, notifyUrl: 'https://hooks.example/x' }, { principal: 'me' });
 
   const summary = await engine.checkAlerts();
   assert.deepEqual(summary, { checked: 1, triggered: 1 }); // sweep succeeds despite the failed webhook
@@ -731,7 +731,7 @@ test('checkAlerts resets a triggered watch once the price climbs back above the 
   const { engine, store } = alertEngine([
     new FixedPriceProvider('pricey', [{ id: 'p1', type: 'flights', price: { amount: 400, total: 400, currency: 'USD' }, freshness: 'live' }])
   ]);
-  const alert = engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30), threshold: 300 }, { principal: 'me' });
+  const alert = await engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30), threshold: 300 }, { principal: 'me' });
   store.update(alert.id, { triggered: true }); // pretend it fired earlier
   await engine.checkAlerts();
   assert.equal(store.get(alert.id).triggered, false); // 400 > 300 -> reset so it can fire again
@@ -740,7 +740,7 @@ test('checkAlerts resets a triggered watch once the price climbs back above the 
 test('checkAlerts records a null price when a watch yields no offers', async () => {
   // AirportInfoProvider does not serve flights, so the flight search finds nothing.
   const { engine, store } = alertEngine([new AirportInfoProvider()]);
-  const alert = engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30), threshold: 250 }, { principal: 'me' });
+  const alert = await engine.createAlert('flights', { from: 'LAX', to: 'JFK', date: isoIn(30), threshold: 250 }, { principal: 'me' });
   const summary = await engine.checkAlerts();
   assert.equal(summary.triggered, 0);
   assert.equal(store.get(alert.id).lastPrice, null); // no cheapest -> null, never a false trigger
@@ -752,9 +752,9 @@ const flightAt = (total, currency = 'USD', freshness = 'live') => ({ id: `${curr
 
 test('checkAlerts compares prices only in the currency of the watch', async () => {
   const { engine, store } = alertEngine([new FixedPriceProvider('mixed', [flightAt(100, 'JPY'), flightAt(300)])]);
-  const usd = engine.createAlert('flights', { ...watchedFlight(), threshold: 120, currency: 'USD' }, {});
-  const jpy = engine.createAlert('flights', { ...watchedFlight(), threshold: 120, currency: 'JPY' }, {});
-  const eur = engine.createAlert('flights', { ...watchedFlight(), threshold: 120, currency: 'EUR' }, {});
+  const usd = await engine.createAlert('flights', { ...watchedFlight(), threshold: 120, currency: 'USD' }, {});
+  const jpy = await engine.createAlert('flights', { ...watchedFlight(), threshold: 120, currency: 'JPY' }, {});
+  const eur = await engine.createAlert('flights', { ...watchedFlight(), threshold: 120, currency: 'EUR' }, {});
   await engine.checkAlerts();
   assert.deepEqual([store.get(usd.id).lastPrice, store.get(usd.id).triggered], [300, false]); // 100 JPY is not 100 USD
   assert.deepEqual([store.get(jpy.id).lastPrice, store.get(jpy.id).triggered], [100, true]);
@@ -768,7 +768,7 @@ test('checkAlerts converts to the currency of the watch when rates are known', a
     currencyConverter: new CurrencyConverter({ base: 'USD', rates: { JPY: 150, EUR: 0.5 } }),
     notifier: { notify: async (url, payload) => { calls.push(payload); } }
   });
-  const eur = engine.createAlert('flights', { ...watchedFlight(), threshold: 100, currency: 'EUR' }, {});
+  const eur = await engine.createAlert('flights', { ...watchedFlight(), threshold: 100, currency: 'EUR' }, {});
   await engine.checkAlerts();
   assert.deepEqual([store.get(eur.id).lastPrice, store.get(eur.id).triggered], [100, true]); // 30000 JPY = 200 USD = 100 EUR
   assert.deepEqual([calls[0].price, calls[0].currency, calls[0].cheapest.provider], [100, 'EUR', 'jp']);
@@ -776,7 +776,7 @@ test('checkAlerts converts to the currency of the watch when rates are known', a
 
 test('demo prices never set or trigger a watch', async () => {
   const { engine, store } = alertEngine([new MockProvider({ name: 'demo' })]);
-  const alert = engine.createAlert('flights', { ...watchedFlight(), threshold: 5000 }, {});
+  const alert = await engine.createAlert('flights', { ...watchedFlight(), threshold: 5000 }, {});
   assert.deepEqual(await engine.checkAlerts(), { checked: 1, triggered: 0 });
   assert.equal(store.get(alert.id).lastPrice, null);
   assert.ok(store.get(alert.id).lastCheckedAt);
@@ -786,7 +786,7 @@ test('an outage changes neither the last price nor a reached target', async () =
   const provider = new FixedPriceProvider('flaky', [flightAt(200)]);
   let notified = 0;
   const { engine, store } = alertEngine([provider], { notifier: { notify: async () => { notified += 1; } } });
-  const alert = engine.createAlert('flights', { ...watchedFlight(), threshold: 250 }, {});
+  const alert = await engine.createAlert('flights', { ...watchedFlight(), threshold: 250 }, {});
   await engine.checkAlerts();
   const search = provider.search;
   provider.search = async () => { throw new Error('down'); };
@@ -801,8 +801,8 @@ test('a watch made right after its search starts with that price and costs no pr
   const provider = countingProvider(); // cheapest is 200 USD
   const { engine } = alertEngine([provider], { cache: new MemoryCache() });
   await engine.search('flights', watchedFlight());
-  const above = engine.createAlert('flights', { ...watchedFlight(), threshold: 150 }, {});
-  const already = engine.createAlert('flights', { ...watchedFlight(), threshold: 250 }, {});
+  const above = await engine.createAlert('flights', { ...watchedFlight(), threshold: 150 }, {});
+  const already = await engine.createAlert('flights', { ...watchedFlight(), threshold: 250 }, {});
   assert.deepEqual([above.lastPrice, above.triggered, already.triggered], [200, false, true]);
   assert.equal(provider.calls, 1);
 });
@@ -812,9 +812,9 @@ test('a reached target is pushed once, and a dropped subscription is forgotten',
   const sent = [];
   const pushSender = { publicKey: 'BPub', send: async (endpoint) => { sent.push(endpoint); return { delivered: false, gone: true }; } };
   const { engine, store } = alertEngine([new FixedPriceProvider('cheap', [flightAt(200)])], { pushSender });
-  const alert = engine.createAlert('flights', { ...watchedFlight(), threshold: 250, pushEndpoint }, {});
+  const alert = await engine.createAlert('flights', { ...watchedFlight(), threshold: 250, pushEndpoint }, {});
   assert.equal(alert.pushConfigured, true);
-  const listed = engine.listAlerts({});
+  const listed = await engine.listAlerts({});
   assert.equal(listed.pushPublicKey, 'BPub');
   assert.ok(!JSON.stringify(listed).includes('fcm.googleapis.com')); // never echoed back
 
@@ -824,18 +824,19 @@ test('a reached target is pushed once, and a dropped subscription is forgotten',
   assert.deepEqual(sent, [pushEndpoint]);
   assert.equal(store.get(alert.id).pushEndpoint, null);
 
-  assert.throws(() => engine.createAlert('flights', { ...watchedFlight(), pushEndpoint: 'https://example.com/x' }, {}), (e) => e.statusCode === 400);
+  await assert.rejects(() => engine.createAlert('flights', { ...watchedFlight(), pushEndpoint: 'https://example.com/x' }, {}), (e) => e.statusCode === 400);
   const withoutPush = alertEngine([]).engine;
-  assert.equal(withoutPush.listAlerts({}).pushPublicKey, null);
-  assert.throws(() => withoutPush.createAlert('flights', { ...watchedFlight(), pushEndpoint }, {}), /not enabled/);
-  assert.throws(() => engine.createAlert('flights', { ...watchedFlight(), notifyUrl: `https://a.example/${'x'.repeat(2048)}` }, {}), /Invalid notifyUrl/);
+  assert.equal((await withoutPush.listAlerts({})).pushPublicKey, null);
+  await assert.rejects(() => withoutPush.createAlert('flights', { ...watchedFlight(), pushEndpoint }, {}), /not enabled/);
+  await assert.rejects(() => engine.createAlert('flights', { ...watchedFlight(), notifyUrl: `https://a.example/${'x'.repeat(2048)}` }, {}), /Invalid notifyUrl/);
 });
 
 test('the sweep leaves half the daily provider limit to members and resumes with the watches it missed', async () => {
   let clock = 0;
   const provider = countingProvider({ metered: true });
   const { engine, store } = alertEngine([provider], { budget: new ProviderBudget({ limitPerDay: 4, now: () => clock }) });
-  const ids = ['SFO', 'SEA', 'BOS'].map((to) => engine.createAlert('flights', { ...watchedFlight(), to }, {}).id);
+  const ids = [];
+  for (const to of ['SFO', 'SEA', 'BOS']) ids.push((await engine.createAlert('flights', { ...watchedFlight(), to }, {})).id);
   assert.deepEqual(await engine.checkAlerts(), { checked: 2, triggered: 0 });
   assert.equal(store.get(ids[2]).lastCheckedAt, null);
   assert.equal((await engine.search('flights', watchedFlight())).offers.length, 2); // members can still search
@@ -853,6 +854,17 @@ test('checkAlerts deactivates a watch whose query is no longer valid, without cr
   assert.equal(summary.checked, 1);
   assert.equal(store.get(watch.id).active, false);
   assert.match(store.get(watch.id).lastError, /past/);
+});
+
+test('a watch removed while its price was looked up notifies nobody', async () => {
+  const provider = new FixedPriceProvider('cheap', [flightAt(200)]);
+  let notified = 0;
+  const { engine } = alertEngine([provider], { notifier: { notify: async () => { notified += 1; } } });
+  const { id } = await engine.createAlert('flights', { ...watchedFlight(), threshold: 250 }, {});
+  const search = provider.search.bind(provider);
+  provider.search = async (...args) => { await engine.deleteAlert(id, {}); return search(...args); };
+  assert.deepEqual(await engine.checkAlerts(), { checked: 1, triggered: 0 });
+  assert.equal(notified, 0);
 });
 
 test('checkAlerts is a no-op without a store', async () => {

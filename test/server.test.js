@@ -10,8 +10,8 @@ import { smokeServer } from '../scripts/smokeServer.js';
 const credentials = { email: 'keeper@example.com', password: 'correct-horse' };
 const post = (url, body, headers = {}) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
 
-// Signs up, restarts the server, and expects both the session and the password
-// to still work.
+// Signs up, saves a watch, restarts the server, and expects the session, the
+// password, and the watch to still be there.
 async function assertMembersSurviveRestart(env, kind) {
   const first = await startServer({ ...productionEnv, ...env });
   const signup = await post(`${first.base}/v1/auth/signup`, credentials);
@@ -19,27 +19,30 @@ async function assertMembersSurviveRestart(env, kind) {
   const cookie = signup.headers.get('set-cookie').split(';')[0];
   const ready = await (await fetch(`${first.base}/ready`)).json();
   assert.deepEqual(ready.data.storage, { kind, ok: true });
+  const watch = await (await post(`${first.base}/v1/alerts`, { type: 'hotels', city: 'Lisbon', threshold: 90 }, { cookie })).json();
+  assert.equal(watch.data.threshold, 90, JSON.stringify(watch));
   assert.equal(await first.stop(), 0, 'SIGTERM closes the storage and exits cleanly');
 
   const second = await startServer({ ...productionEnv, ...env });
   try {
     assert.equal((await fetch(`${second.base}/v1/me`, { headers: { cookie } })).status, 200);
     assert.equal((await post(`${second.base}/v1/auth/login`, credentials)).status, 200);
+    assert.deepEqual((await (await fetch(`${second.base}/v1/alerts`, { headers: { cookie } })).json()).data.alerts, [watch.data]);
   } finally {
     await second.stop();
   }
 }
 
-test('with DATABASE_URL set, members survive a restart', { skip: skipWithoutDatabase }, async () => {
+test('with DATABASE_URL set, members and their watches survive a restart', { skip: skipWithoutDatabase }, async () => {
   const database = await createScratchDatabase();
   await assertMembersSurviveRestart({ DATABASE_URL: database.url }, 'postgres');
   await database.drop();
 });
 
-test('with store files set, members survive a restart', async () => {
+test('with store files set, members and their watches survive a restart', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'server-'));
   const file = (name) => join(dir, name);
-  await assertMembersSurviveRestart({ ACCOUNTS_FILE: file('a.jsonl'), ORDERS_FILE: file('o.jsonl'), LOYALTY_FILE: file('l.jsonl'), IDEMPOTENCY_FILE: file('i.jsonl') }, 'file');
+  await assertMembersSurviveRestart({ ACCOUNTS_FILE: file('a.jsonl'), ORDERS_FILE: file('o.jsonl'), LOYALTY_FILE: file('l.jsonl'), IDEMPOTENCY_FILE: file('i.jsonl'), ALERTS_FILE: file('w.jsonl') }, 'file');
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -67,7 +70,7 @@ test('development starts in memory with a warning, and survives malformed reques
 test('production serves its pages and public routes, and survives malformed requests', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'server-'));
   const file = (name) => join(dir, name);
-  const server = await startServer({ ...productionEnv, ACCOUNTS_FILE: file('a.jsonl'), ORDERS_FILE: file('o.jsonl'), LOYALTY_FILE: file('l.jsonl'), IDEMPOTENCY_FILE: file('i.jsonl') });
+  const server = await startServer({ ...productionEnv, ACCOUNTS_FILE: file('a.jsonl'), ORDERS_FILE: file('o.jsonl'), LOYALTY_FILE: file('l.jsonl'), IDEMPOTENCY_FILE: file('i.jsonl'), ALERTS_FILE: file('w.jsonl') });
   try {
     await smokeServer(server.base);
   } finally {
@@ -79,7 +82,7 @@ test('production serves its pages and public routes, and survives malformed requ
 test('production refuses a demo booking and never offers one', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'server-'));
   const file = (name) => join(dir, name);
-  const server = await startServer({ ...productionEnv, ACCOUNTS_FILE: file('a.jsonl'), ORDERS_FILE: file('o.jsonl'), LOYALTY_FILE: file('l.jsonl'), IDEMPOTENCY_FILE: file('i.jsonl') });
+  const server = await startServer({ ...productionEnv, ACCOUNTS_FILE: file('a.jsonl'), ORDERS_FILE: file('o.jsonl'), LOYALTY_FILE: file('l.jsonl'), IDEMPOTENCY_FILE: file('i.jsonl'), ALERTS_FILE: file('w.jsonl') });
   try {
     const signup = await post(`${server.base}/v1/auth/signup`, credentials);
     const cookie = signup.headers.get('set-cookie').split(';')[0];
@@ -126,7 +129,7 @@ test('a push key pair that could never work stops the start with a reason', asyn
 test('production starts without the concierge, and says why, until Open-Meteo is licensed', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'server-'));
   const file = (name) => join(dir, name);
-  const env = { ...productionEnv, CONCIERGE_ENABLED: 'true', ACCOUNTS_FILE: file('a.jsonl'), ORDERS_FILE: file('o.jsonl'), LOYALTY_FILE: file('l.jsonl'), IDEMPOTENCY_FILE: file('i.jsonl') };
+  const env = { ...productionEnv, CONCIERGE_ENABLED: 'true', ACCOUNTS_FILE: file('a.jsonl'), ORDERS_FILE: file('o.jsonl'), LOYALTY_FILE: file('l.jsonl'), IDEMPOTENCY_FILE: file('i.jsonl'), ALERTS_FILE: file('w.jsonl') };
   const server = await startServer(env);
   try {
     assert.equal((await fetch(`${server.base}/v1/concierge`)).status, 404);
@@ -147,7 +150,7 @@ test('production refuses to sell a membership even with live Stripe keys, and sa
   const dir = mkdtempSync(join(tmpdir(), 'server-'));
   const file = (name) => join(dir, name);
   const server = await startServer({
-    ...productionEnv, ACCOUNTS_FILE: file('a.jsonl'), ORDERS_FILE: file('o.jsonl'), LOYALTY_FILE: file('l.jsonl'), IDEMPOTENCY_FILE: file('i.jsonl'),
+    ...productionEnv, ACCOUNTS_FILE: file('a.jsonl'), ORDERS_FILE: file('o.jsonl'), LOYALTY_FILE: file('l.jsonl'), IDEMPOTENCY_FILE: file('i.jsonl'), ALERTS_FILE: file('w.jsonl'),
     STRIPE_SECRET_KEY: 'sk_live_example', STRIPE_WEBHOOK_SECRET: 'whsec_example', STRIPE_PRICE_SILVER: 'price_s', STRIPE_PRICE_GOLD: 'price_g', APP_URL: 'https://club.example'
   });
   try {

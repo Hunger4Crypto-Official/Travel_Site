@@ -165,7 +165,7 @@ export function createWeather({
 
   // Resolve a city name to coordinates via the Open-Meteo geocoder. Many places
   // share a name: `others` lists the rest, and passing the id of one as `place`
-  // picks it instead of the best known.
+  // picks it instead of the best known, which `bestMatch` tells apart.
   // Returns null when the enricher is disabled OR when the destination is
   // simply unknown (an unknown destination is not an error). Throws a
   // 400-style Error on bad input and a 502-style Error on upstream problems.
@@ -175,7 +175,7 @@ export function createWeather({
     const query = normalizeCity(city);
     const matches = await cache.remember(`geocode:${query.toLowerCase()}`, () => fetchGeocode(query), GEOCODE_TTL_MS);
     const chosen = place === null ? matches[0] : matches.find((match) => match.id === place);
-    return chosen ? { ...chosen, others: matches.filter((match) => match !== chosen) } : null;
+    return chosen ? { ...chosen, bestMatch: chosen === matches[0], others: matches.filter((match) => match !== chosen) } : null;
   }
 
   async function fetchGeocode(query) {

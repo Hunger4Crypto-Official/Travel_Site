@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createConcierge } from '../../src/enrichment/concierge.js';
+import { createGuides } from '../../src/enrichment/guides.js';
+import { createWeather } from '../../src/enrichment/weather.js';
 
 // All source modules are small fakes honoring the injected contracts; the
 // concierge never imports its siblings and these tests never touch the
@@ -406,4 +408,36 @@ test('with the dates of a trip, the briefing looks further ahead and flags holid
   // A year that cannot be looked up is unknown, which is not the same as none.
   const unknown = await lookup((_country, year) => { if (year === 2028) throw new Error('404'); return { year, holidays: portugal(year) }; });
   assert.equal(unknown.briefing.sections.holidays.data.duringStay, null);
+});
+
+test('the guide is about the town that was picked, or there is none', async () => {
+  const town = (id, name, admin1, country) => ({ id, name, admin1, country, country_code: 'XX', latitude: id, longitude: 1 });
+  const towns = {
+    Paris: [town(1, 'Paris', 'Ile-de-France', 'France'), town(2, 'Paris', 'Texas', 'United States'), town(3, 'Paris', 'Maine', 'United States')],
+    Springfield: [town(4, 'Springfield', 'Missouri', 'United States')]
+  };
+  const pages = {
+    Paris: { title: 'Paris', extract: 'The capital of France.' },
+    'Paris (Texas)': { title: 'Paris (Texas)', extract: 'A town in Texas.' },
+    Springfield: { title: 'Springfield', extract: 'There is more than one place called Springfield.', pageprops: { disambiguation: '' } },
+    'Springfield (Missouri)': { title: 'Springfield (Missouri)', extract: 'A city in Missouri.' }
+  };
+  const asked = [];
+  const fetchJson = async (url) => {
+    const params = new URL(url).searchParams;
+    if (url.includes('geocoding')) return { results: towns[params.get('name')] };
+    if (!url.includes('wikivoyage')) return { daily: { time: [] } };
+    asked.push(params.get('titles'));
+    return { query: { pages: [pages[params.get('titles')] ?? { missing: true }] } };
+  };
+  const concierge = createConcierge({ weather: createWeather({ fetchJson, enabled: true }), guides: createGuides({ fetchJson, enabled: true }) });
+  const guideFor = async (city, place) => (await concierge.lookup(city, { place })).sections.guide;
+
+  assert.equal((await guideFor('Paris', '2')).data.summary, 'A town in Texas.');
+  assert.deepEqual(asked, ['Paris (Texas)'], 'the text about the capital of France is not even asked for');
+  assert.deepEqual(await guideFor('Paris', '3'), { status: 'empty', data: null });
+  assert.equal((await guideFor('Paris', null)).data.summary, 'The capital of France.');
+  assert.equal((await guideFor('Paris', '1')).data.summary, 'The capital of France.');
+  // The plain title only lists places of that name.
+  assert.equal((await guideFor('Springfield', null)).data.summary, 'A city in Missouri.');
 });

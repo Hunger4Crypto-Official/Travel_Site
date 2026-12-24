@@ -151,7 +151,7 @@ export function createConcierge({
       });
     }
     if (guides && guides.enabled === true) {
-      attempts.push({ key: 'guide', promise: guides.guide(geo.name) });
+      attempts.push({ key: 'guide', promise: guides.guide(geo.name, { region: geo.region, country: geo.country, bestMatch: geo.bestMatch }) });
     }
     if (holidays && holidays.enabled === true) {
       if (typeof geo.countryCode === 'string' && geo.countryCode.length > 0) {

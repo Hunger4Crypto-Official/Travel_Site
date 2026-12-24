@@ -115,6 +115,7 @@ test('geocode returns a normalized match and calls the right URL', async () => {
     latitude: 48.85341,
     longitude: 2.3488,
     timezone: 'Europe/Paris',
+    bestMatch: true,
     others: []
   });
 
@@ -147,6 +148,7 @@ test('geocode falls back safely when optional fields are missing or junk', async
     latitude: 1.5,
     longitude: -2.5,
     timezone: null,
+    bestMatch: true,
     others: []
   });
   // Default timeout applies when none is injected.

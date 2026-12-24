@@ -25,6 +25,10 @@
 //     kept only on `.cause` and never placed in the client-facing message.
 //   - A destination that simply has no guide page (or an empty extract) is not
 //     an error: guide() returns null and the caller carries on.
+//   - Wikivoyage gives the plain title to the best known place of a name and
+//     titles the others after their region or country, as in "Paris (Texas)". The
+//     plain title is only used for the best match, and a page that merely lists
+//     places of that name is not a guide.
 
 import { MemoryCache } from '../utils/cache.js';
 
@@ -84,22 +88,28 @@ export function createGuides({
   const client = typeof fetchJson === 'function' ? fetchJson : null;
   const active = enabled === true && client !== null;
 
-  // Fetch the intro of the Wikivoyage guide page for one destination.
+  // Fetch the intro of the Wikivoyage guide page for one destination. `bestMatch`
+  // is false for a place that shares its name with a better known one.
   // Returns null when the enricher is disabled or no guide page exists,
   // a normalized result on success, throws a 400-style Error on bad input
   // and a 502-style Error on any upstream problem.
-  async function guide(destination) {
+  async function guide(destination, { region = null, country = null, bestMatch = true } = {}) {
     if (!active) return null;
 
     const name = normalizeDestination(destination);
-    return cache.remember(name, () => fetchGuide(name), CACHE_TTL_MS);
+    const qualified = [region, country].filter(Boolean).map((area) => `${name} (${area})`);
+    for (const title of bestMatch ? [name, ...qualified] : qualified) {
+      const found = await cache.remember(title, () => fetchGuide(title), CACHE_TTL_MS);
+      if (found) return found;
+    }
+    return null;
   }
 
   async function fetchGuide(name) {
     let payload;
     try {
       payload = await client(
-        `${BASE_URL}/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&redirects=1&format=json&formatversion=2&titles=${encodeURIComponent(name)}`,
+        `${BASE_URL}/w/api.php?action=query&prop=extracts%7Cpageprops&ppprop=disambiguation&exintro=1&explaintext=1&redirects=1&format=json&formatversion=2&titles=${encodeURIComponent(name)}`,
         {
           timeoutMs,
           headers: { accept: 'application/json' }
@@ -123,6 +133,8 @@ export function createGuides({
     const page = payload.query.pages[0];
     if (!page || typeof page !== 'object') return null;
     if (page.missing) return null;
+    // Lists the places of that name; the property is there with an empty value.
+    if (page.pageprops && 'disambiguation' in page.pageprops) return null;
     if (typeof page.extract !== 'string') return null;
 
     const extract = page.extract.trim();

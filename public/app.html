@@ -386,7 +386,9 @@ function resultNotices(found){
   const failed=(found.providers||[]).filter(p=>p.status==='error');
   if(failed.length) notices.push('No answer from: '+failed.map(p=>sourceName(p.provider)+' ('+(FAILURES[p.error]||'not available')+')').join(', ')+'.');
   const c=found.priceContext;
-  if(c) notices.push('The lowest price, '+money({total:c.current,currency:c.currency})+', is '+(c.position==='near average'?'close to':Math.abs(c.deltaPercent)+'% '+(c.deltaPercent<0?'below':'above'))+' the '+c.windowDays+'-day average of '+money({total:c.average,currency:c.currency})+' for trips like this ('+c.samples+' searches).');
+  // An estimate may leave out taxes and fees, so it is not called the lowest.
+  const which=found.priceComparable?'lowest price':found.cheapest&&found.cheapest.price.estimated?'cheapest estimate':'cheapest offer';
+  if(c) notices.push('The '+which+', '+money({total:c.current,currency:c.currency})+', is '+(c.position==='near average'?'close to':Math.abs(c.deltaPercent)+'% '+(c.deltaPercent<0?'below':'above'))+' the '+c.windowDays+'-day average of '+money({total:c.average,currency:c.currency})+' for trips like this ('+c.samples+' searches).');
   return notices;
 }
 function priceLabel(o){
@@ -831,12 +833,13 @@ async function createWatch(){
   // Offers come cheapest first. Demo prices never trigger a watch.
   const live=state.offers.find(o=>o.freshness!=='demo'&&o.price&&o.price.total!=null);
   const currency=(live&&live.price.currency)||'USD';
+  const now=!live?'':(state.found&&state.found.priceComparable?'Lowest now: ':live.price.estimated?'Current estimate: ':'Current price: ')+esc(money(live.price));
   let pushKey=null;
   if('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && Notification.permission!=='denied'){
     try{ pushKey=(await api('/v1/alerts')).pushPublicKey; }catch{}
   }
   const {dialog,sheet}=openSheet('Watch this price');
-  sheet.appendChild(sub(live?'Lowest now: '+esc(money(live.price)):'These are demo prices. The watch starts working once a live source covers this search.',''));
+  sheet.appendChild(sub(now||'These are demo prices. The watch starts working once a live source covers this search.',''));
   const parts=[field('w_target','Your target total ('+esc(currency)+')','type="number" min="1" step="any" inputmode="decimal" required')];
   if(pushKey) parts.push(el('<label style="display:flex;gap:10px;align-items:center;margin-bottom:12px"><input id="w_push" type="checkbox" style="appearance:auto;-webkit-appearance:auto;width:20px;height:20px;padding:0;flex:none"> Notify me on this device</label>'));
   parts.push(sub('We check regularly and mark the watch under Account, Price watches when the total reaches your target. We do not send email.','margin:0 2px 14px;font-size:12px'));

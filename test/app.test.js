@@ -110,7 +110,7 @@ test('the concierge tab is hidden only when the server says the concierge is off
 const watchOffer = { freshness: 'live', provider: 'sky', price: { total: 312, currency: 'EUR' } };
 
 // Opens the watch sheet for a LAX to JFK search and returns what the app sent.
-function watchApp({ alertsList = {}, created = { triggered: false }, fields = {}, setup = '' } = {}) {
+function watchApp({ comparable = true, alertsList = {}, created = { triggered: false }, fields = {}, setup = '' } = {}) {
   const sent = [];
   const loaded = loadApp({
     fields,
@@ -119,7 +119,7 @@ function watchApp({ alertsList = {}, created = { triggered: false }, fields = {}
       return jsonResponse(200, { data: { alerts: [], ...alertsList } });
     }
   });
-  loaded.run(`state.lastQuery={type:'flights',query:{from:'LAX',to:'JFK',date:'2027-05-01'}}; state.offers=${JSON.stringify([watchOffer])}; ${setup}`);
+  loaded.run(`state.lastQuery={type:'flights',query:{from:'LAX',to:'JFK',date:'2027-05-01'}}; state.found={priceComparable:${comparable}}; state.offers=${JSON.stringify([watchOffer])}; ${setup}`);
   return { ...loaded, sent, save: () => loaded.body.children.at(-1).submit() };
 }
 
@@ -136,6 +136,15 @@ test('watching a price asks for a target and sends it with the currency shown', 
   setField('w_target', '250');
   await save();
   assert.deepEqual(sent, [{ type: 'flights', from: 'LAX', to: 'JFK', date: '2027-05-01', threshold: 250, currency: 'EUR' }]);
+});
+
+test('the watch sheet calls a price the lowest only when prices can be compared', async () => {
+  const shown = async (setup) => { const { app, body } = watchApp({ comparable: false, setup }); await app.createWatch(); return body.text; };
+  const estimate = await shown('state.offers[0].price.estimated=true;');
+  assert.match(estimate, /Current estimate: EUR 312/);
+  const mixed = await shown('');
+  assert.match(mixed, /Current price: EUR 312/);
+  for (const text of [estimate, mixed]) assert.doesNotMatch(text, /lowest/i);
 });
 
 test('the watch sheet is plain about demo prices', async () => {
@@ -313,7 +322,7 @@ test('results carry the warnings of the engine and name the sources that failed'
   assert.equal(status, `2 offers for LAX to JFK, ${loadApp({ fetch: quiet }).app.day('2027-05-01')} one way, 1 traveler`);
   assert.match(box.text, /more options may exist/);
   assert.match(box.text, /No answer from: Skyscanner \(took too long\), x&lt;y \(not available\)\./);
-  assert.match(box.text, /USD 289, is 12% below the 30-day average of USD 328 .*\(5 searches\)/);
+  assert.match(box.text, /The lowest price, USD 289, is 12% below the 30-day average of USD 328 .*\(5 searches\)/);
   assert.deepEqual(box.children.filter((card) => card.find(/badge best/)).length, 1);
   assert.match(box.text, /all-in total/);
 });
@@ -324,7 +333,17 @@ test('an estimate or a sample is never called an all-in total or the lowest', ()
   assert.match(estimate, /estimate, taxes and fees may be added/);
   const sample = shown({ freshness: 'demo', price: { total: 300, currency: 'USD', estimated: true } });
   assert.match(sample, /sample price, not a quote/);
-  for (const text of [estimate, sample]) assert.doesNotMatch(text, /all-in total|\blowest\b/);
+
+  // Compared with recent prices, which is where the word used to come back.
+  const priceContext = { current: 212, average: 210, currency: 'USD', deltaPercent: 1, position: 'near average', windowDays: 30, samples: 3 };
+  const compared = (price) => results({ priceComparable: false, cheapest: { price }, priceContext, offers: [offer({ price })] }).box.text;
+  const estimateCompared = compared({ total: 212, currency: 'USD', estimated: true });
+  assert.match(estimateCompared, /The cheapest estimate, USD 212, is close to the 30-day average/);
+  for (const text of [estimate, sample, estimateCompared]) assert.doesNotMatch(text, /all-in total|\blowest\b/);
+  // An exact total among estimates.
+  const among = compared({ total: 212, currency: 'USD', estimated: false });
+  assert.match(among, /The cheapest offer, USD 212, is/);
+  assert.doesNotMatch(among, /\blowest\b/);
 });
 
 test('no result says why, instead of blaming the dates', () => {

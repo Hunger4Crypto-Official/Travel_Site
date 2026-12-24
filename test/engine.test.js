@@ -400,6 +400,19 @@ test('TravelEngine priceContext reports below/above average with a 5% honesty ba
   assert.equal(above.priceContext.position, 'above average');
 });
 
+test('TravelEngine keeps no price memory of offers in several currencies', async () => {
+  const store = new PriceHistoryStore({ now: () => 1000 });
+  for (let i = 0; i < 3; i += 1) store.record({ type: 'flights', key: UNDATED, currency: 'EUR', total: 212, provider: 'seed' });
+  const price = (total, currency) => ({ amount: total, total, currency });
+  const engine = priceMemoryEngine([
+    new FixedPriceProvider('real', [{ id: 'e', type: 'flights', price: price(212, 'EUR'), freshness: 'live' }, { id: 'u', type: 'flights', price: price(220, 'USD'), freshness: 'live' }])
+  ], store);
+  const result = await engine.search('flights', { from: 'LAX', to: 'JFK' });
+  assert.equal(result.priceContext, undefined); // 212 EUR is probably the dearer one
+  assert.match(result.message, /multiple currencies/);
+  assert.equal(store.entries.length, 3);
+});
+
 test('TravelEngine compares a price only with the same kind of trip', async () => {
   const store = new PriceHistoryStore({ now: () => 1000 });
   // Quotes the whole party, as live flight sources do.

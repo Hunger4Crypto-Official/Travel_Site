@@ -219,11 +219,12 @@ export class TravelEngine {
     };
   }
 
-  // Records the cheapest REAL price for this search (never demo data) and, once
+  // Records the cheapest REAL price for this search (never demo data, and never
+  // one picked from several currencies, where it may not be the cheapest) and, once
   // at least three samples exist for the same key and currency inside the
   // window, returns honest "vs. recent average" context for the response.
   recordAndContextualize(type, query, offers, summary) {
-    if (!this.priceHistory || !summary.cheapest) return null;
+    if (!this.priceHistory || !summary.cheapest || !summary.sameCurrency) return null;
     const key = priceHistoryKey(type, query);
     if (!key) return null;
 
@@ -689,7 +690,7 @@ function buildMessage(type, rankedCount, summary, { attempted, errored }) {
   if (summary.anyDemo) {
     notes.push('Results include demo placeholder data because no live provider is configured for this search; these are not real quotes.');
   } else if (summary.anyEstimated) {
-    notes.push('Some prices are estimates or cached fares without full taxes/fees; the lowest price may not be a final all-in total.');
+    notes.push('Some prices are estimates or cached fares without full taxes and fees, so the final totals may rank differently.');
   }
   if (errored > 0) {
     notes.push('Some sources were unavailable, so more options may exist.');

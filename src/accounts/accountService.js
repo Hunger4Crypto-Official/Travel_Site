@@ -48,19 +48,26 @@ export class AccountService {
 
   // For steps that a signed-in member has to confirm.
   async confirmPassword(user, password) {
-    if (await this.checkPassword(user.email, password)) return;
+    // Counted on its own: somebody guessing at the sign-in page must not keep a
+    // member who is signed in from confirming.
+    if (await this.checkPassword(user.email, password, `confirm:${user.id}`)) return;
     const err = new Error('That is not your password. Nothing was changed.');
     err.statusCode = 403;
     throw err;
   }
 
   // The member with this email and password, or null.
-  async checkPassword(email, password) {
+  //
+  // The limit is a tradeoff. Counting per account stops guesses that come from
+  // many addresses, but it also lets anybody who knows an email address use up the
+  // attempts, and then the right password has to wait as well. A password reset
+  // gives the attempts back. See LOGIN_FAILURE_LIMIT in .env.example.
+  async checkPassword(email, password, limitKey = email) {
     // Taken before the password is checked, so parallel guesses all count, and
     // given back on success. An unknown address is limited just the same, so the
     // limit does not reveal which ones are registered.
-    if (this.loginLimiter && !this.loginLimiter.consume(email)) {
-      const err = new Error('Too many sign-in attempts for this account. Please wait a few minutes and try again.');
+    if (this.loginLimiter && !this.loginLimiter.consume(limitKey)) {
+      const err = new Error('Too many password attempts for this account. Please wait a few minutes and try again.');
       err.statusCode = 429;
       err.retryAfter = this.loginLimiter.retryAfterSeconds();
       throw err;
@@ -70,7 +77,7 @@ export class AccountService {
     // both branches do equal scrypt work and cannot be timed apart.
     const passwordOk = await verifyPassword(password ?? '', user ? user.passwordHash : DECOY_HASH);
     if (!user || !passwordOk) return null;
-    this.loginLimiter?.reset(email);
+    this.loginLimiter?.reset(limitKey);
     return user;
   }
 

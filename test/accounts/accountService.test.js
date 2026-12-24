@@ -149,3 +149,20 @@ test('a successful sign-in gives the account its attempts back', async () => {
     await service.login({ email: 'a@x.com', password: 'correct-horse' });
   }
 });
+
+test('guesses at the sign-in page do not keep a signed-in member from confirming', async () => {
+  const loginLimiter = new KeyedRateLimiter({ capacity: 2, refillPerMinute: 0 });
+  const store = new AccountStore();
+  const service = new AccountService({ store, sessions: fakeSessions(), loginLimiter });
+  await service.signup({ email: 'a@x.com', password: 'correct-horse' });
+  const status = (attempt) => attempt.then(() => 200, (err) => err.statusCode);
+  const signIn = (password) => status(service.login({ email: 'a@x.com', password }));
+  assert.deepEqual([await signIn('wrong-one'), await signIn('wrong-two'), await signIn('correct-horse')], [401, 401, 429]);
+
+  const user = await store.findByEmail('a@x.com');
+  const confirm = (password) => status(service.confirmPassword(user, password));
+  assert.equal(await confirm('correct-horse'), 200);
+  assert.equal(await signIn('correct-horse'), 429, 'confirming gives the sign-in page nothing back');
+  // Guessing with a stolen session is limited just the same.
+  assert.deepEqual([await confirm('wrong-one'), await confirm('wrong-two'), await confirm('wrong-three')], [403, 403, 429]);
+});

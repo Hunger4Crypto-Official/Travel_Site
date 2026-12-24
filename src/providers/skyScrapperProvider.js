@@ -71,6 +71,7 @@ export class SkyScrapperProvider extends BaseProvider {
       headers: this.headers()
     });
 
+    if (payload?.status === false) throw apiRejection('Sky-Scrapper', payload);
     const entries = Array.isArray(payload?.data) ? payload.data : [];
     const exact = entries.find((e) => String(e.skyId || '').toUpperCase() === cacheKey);
     const chosen = exact || entries[0];

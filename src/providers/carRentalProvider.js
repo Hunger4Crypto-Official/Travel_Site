@@ -77,6 +77,7 @@ export class CarRentalProvider extends BaseProvider {
       headers: this.headers()
     });
 
+    if (payload?.status === false) throw apiRejection('Car rental', payload);
     const entries = Array.isArray(payload?.data) ? payload.data : [];
     let location = null;
     for (const entry of entries) {

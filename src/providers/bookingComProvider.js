@@ -70,6 +70,7 @@ export class BookingComProvider extends BaseProvider {
       headers: this.headers()
     });
 
+    if (payload?.status === false) throw apiRejection('Booking.com', payload);
     const entries = Array.isArray(payload?.data) ? payload.data : [];
     const cityEntry = entries.find((e) => String(e.search_type || e.dest_type || '').toLowerCase() === 'city');
     const chosen = cityEntry || entries[0];

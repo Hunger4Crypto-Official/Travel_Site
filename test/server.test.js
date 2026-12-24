@@ -8,6 +8,7 @@ import { productionEnv, startServer } from './helpers/serverProcess.js';
 import { smokeServer } from '../scripts/smokeServer.js';
 
 const credentials = { email: 'keeper@example.com', password: 'correct-horse' };
+const isoIn = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
 const post = (url, body, headers = {}) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
 
 // Signs up, saves a watch, restarts the server, and expects the session, the
@@ -19,7 +20,7 @@ async function assertMembersSurviveRestart(env, kind) {
   const cookie = signup.headers.get('set-cookie').split(';')[0];
   const ready = await (await fetch(`${first.base}/ready`)).json();
   assert.deepEqual(ready.data.storage, { kind, ok: true });
-  const watch = await (await post(`${first.base}/v1/alerts`, { type: 'hotels', city: 'Lisbon', threshold: 90 }, { cookie })).json();
+  const watch = await (await post(`${first.base}/v1/alerts`, { type: 'hotels', city: 'Lisbon', checkin: isoIn(30), checkout: isoIn(33), threshold: 90 }, { cookie })).json();
   assert.equal(watch.data.threshold, 90, JSON.stringify(watch));
   assert.equal(await first.stop(), 0, 'SIGTERM closes the storage and exits cleanly');
 

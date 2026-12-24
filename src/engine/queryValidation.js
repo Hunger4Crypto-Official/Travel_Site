@@ -1,10 +1,12 @@
 const requiredFields = {
   flights: ['from', 'to'],
-  hotels: ['city'],
+  hotels: ['city', 'checkin', 'checkout'],
   cars: ['city'],
   airports: ['code'],
   tracking: ['icao24']
 };
+// Airlines and hotels sell about a year ahead. Later dates can only fail.
+const MAX_DAYS_AHEAD = 366;
 
 // Everything a search may ask for, per vertical. Other parameters are dropped:
 // they would change nothing except the cache key, and so buy the same provider
@@ -49,6 +51,7 @@ export function validateQuery(type, query = {}, { maxQueryLength = 120, maxParam
 
   const normalized = normalizeQuery(type, query);
   const todayIso = new Date(now).toISOString().slice(0, 10);
+  const latestIso = new Date(now + MAX_DAYS_AHEAD * 86400000).toISOString().slice(0, 10);
 
   const missing = (requiredFields[type] || []).filter((field) => !normalized[field]);
   if (missing.length > 0) {
@@ -64,6 +67,9 @@ export function validateQuery(type, query = {}, { maxQueryLength = 120, maxParam
       // silently "finding" offers for it would mislead the caller.
       if (value < todayIso) {
         throwBadRequest(`${key} cannot be in the past (today is ${todayIso})`, { type, field: key, today: todayIso });
+      }
+      if (value > latestIso) {
+        throwBadRequest(`${key} is too far ahead. Travel can be searched until ${latestIso}`, { type, field: key, latest: latestIso });
       }
     }
     if (cityCodeFields.has(key) && !/^[A-Z]{3}$/.test(value)) {

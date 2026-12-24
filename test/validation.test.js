@@ -6,6 +6,7 @@ import { validateQuery, stableCacheKey } from '../src/engine/queryValidation.js'
 // suite runs. All sample dates below are on/after this date.
 const NOW = Date.UTC(2026, 0, 1); // 2026-01-01
 const opts = (extra = {}) => ({ now: NOW, ...extra });
+const stay = { checkin: '2026-07-01', checkout: '2026-07-05' };
 
 test('validateQuery reports a single missing parameter', () => {
   assert.throws(() => validateQuery('flights', { from: 'LAX' }), /Missing required query parameter: to/);
@@ -38,8 +39,22 @@ test('validateQuery rejects malformed and impossible dates', () => {
   assert.throws(() => validateQuery('flights', { from: 'LAX', to: 'JFK', date: '2026-02-30' }), /Invalid date format/);
 });
 
+test('validateQuery refuses dates further ahead than anybody sells', () => {
+  const flight = (over) => validateQuery('flights', { from: 'LAX', to: 'JFK', ...over }, opts());
+  assert.equal(flight({ date: '2027-01-02' }).date, '2027-01-02'); // 366 days
+  assert.throws(() => flight({ date: '2027-01-03' }), /date is too far ahead. Travel can be searched until 2027-01-02/);
+  assert.throws(() => flight({ date: '2026-12-20', returnDate: '2027-01-03' }), /returnDate is too far ahead/);
+  assert.throws(() => validateQuery('hotels', { city: 'X', checkin: '2030-01-01', checkout: '2030-01-02' }, opts()), /checkin is too far ahead/);
+  assert.throws(() => validateQuery('cars', { city: 'X', date: '2030-01-01' }, opts()), /too far ahead/);
+});
+
+test('validateQuery needs both dates of a hotel stay', () => {
+  assert.throws(() => validateQuery('hotels', { city: 'X' }, opts()), /Missing required query parameters: checkin, checkout/);
+  assert.throws(() => validateQuery('hotels', { city: 'X', checkin: '2026-07-01' }, opts()), /parameter: checkout/);
+});
+
 test('validateQuery validates optional cityCode', () => {
-  assert.throws(() => validateQuery('hotels', { city: 'Palma', cityCode: 'PALMA' }), /Invalid cityCode/);
+  assert.throws(() => validateQuery('hotels', { city: 'Palma', cityCode: 'PALMA', ...stay }, opts()), /Invalid cityCode/);
   const ok = validateQuery('hotels', { city: 'Palma', cityCode: 'pmi', checkin: '2026-07-01', checkout: '2026-07-05' }, opts());
   assert.equal(ok.cityCode, 'PMI');
 });
@@ -62,7 +77,7 @@ test('validateQuery enforces icao24 and date ordering and sort', () => {
 test('validateQuery enforces non-negative integers for numeric fields', () => {
   assert.throws(() => validateQuery('flights', { from: 'LAX', to: 'JFK', adults: 'two' }), /Invalid adults/);
   assert.throws(() => validateQuery('flights', { from: 'LAX', to: 'JFK', limit: '-1' }), /Invalid limit. Expected a non-negative integer/);
-  assert.throws(() => validateQuery('hotels', { city: 'X', rooms: '1.5' }), /Invalid rooms/);
+  assert.throws(() => validateQuery('hotels', { city: 'X', rooms: '1.5', ...stay }, opts()), /Invalid rooms/);
   const ok = validateQuery('flights', { from: 'LAX', to: 'JFK', adults: '2', children: '0', limit: '10' });
   assert.equal(ok.adults, '2');
 });
@@ -116,7 +131,7 @@ test('validateQuery puts JSON values into the same form as query strings', () =>
 test('validateQuery refuses party sizes and cabins no provider would honor', () => {
   assert.throws(() => validateQuery('flights', { from: 'LAX', to: 'JFK', adults: '9' }), /Invalid adults. Expected an integer from 1 to 8/);
   assert.throws(() => validateQuery('flights', { from: 'LAX', to: 'JFK', adults: '0' }), /integer from 1 to 8/);
-  assert.throws(() => validateQuery('hotels', { city: 'X', rooms: '9' }), /Invalid rooms/);
+  assert.throws(() => validateQuery('hotels', { city: 'X', rooms: '9', ...stay }, opts()), /Invalid rooms/);
   assert.throws(() => validateQuery('flights', { from: 'LAX', to: 'JFK', cabin: 'throne' }), /Invalid cabin/);
   assert.equal(validateQuery('flights', { from: 'LAX', to: 'JFK', cabin: 'Business' }).cabin, 'business');
 });

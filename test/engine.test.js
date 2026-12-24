@@ -6,6 +6,7 @@ import { AirportInfoProvider } from '../src/providers/airportInfoProvider.js';
 import { BaseProvider } from '../src/providers/baseProvider.js';
 import { rankOffers } from '../src/engine/ranking.js';
 import { ProviderBudget } from '../src/engine/providerBudget.js';
+import { ProviderCircuitBreaker } from '../src/engine/providerCircuitBreaker.js';
 import { stableCacheKey, validateQuery } from '../src/engine/queryValidation.js';
 import { MemoryCache } from '../src/utils/cache.js';
 import { CurrencyConverter } from '../src/utils/currency.js';
@@ -618,6 +619,52 @@ test('a metered provider stops at its daily limit and says so', async () => {
   assert.equal(metered.calls, 2);
   assert.deepEqual(over.providers.find((provider) => provider.provider === 'counted'), { provider: 'counted', status: 'error', error: 'daily_limit' });
   assert.equal(over.offers.length, 3); // free sources keep answering
+});
+
+test('a result that misses a failed source is asked for again within seconds', async () => {
+  let clock = 0;
+  let down = true;
+  const provider = countingProvider();
+  const answer = provider.search;
+  provider.search = (...args) => (down ? (provider.calls += 1, Promise.reject(Object.assign(new Error('timed out'), { statusCode: 504 }))) : answer(...args));
+  const engine = new TravelEngine({ providers: [provider], cache: new MemoryCache({ ttlMs: 300000, now: () => clock }) });
+  const search = () => engine.search('flights', { from: 'LAX', to: 'JFK' });
+  assert.match((await search()).message, /temporarily unavailable/);
+  await search(); // an impatient second click
+  assert.equal(provider.calls, 1);
+
+  down = false;
+  clock = 5001;
+  assert.equal((await search()).count, 2);
+  assert.equal(provider.calls, 2);
+  // A complete result is kept for the whole time.
+  clock += 299000;
+  await search();
+  assert.equal(provider.calls, 2);
+});
+
+test('a result that misses a source with an open circuit is not kept either', async () => {
+  let clock = 0;
+  const provider = countingProvider();
+  const breaker = new ProviderCircuitBreaker({ failureThreshold: 1 });
+  const engine = new TravelEngine({ providers: [provider], circuitBreaker: breaker, cache: new MemoryCache({ now: () => clock }) });
+  breaker.recordFailure('counted');
+  assert.equal((await engine.search('flights', { from: 'LAX', to: 'JFK' })).count, 0);
+  breaker.recordSuccess('counted');
+  clock = 5001;
+  assert.equal((await engine.search('flights', { from: 'LAX', to: 'JFK' })).count, 2);
+});
+
+test('only failures of the provider itself open its circuit', async () => {
+  const failuresAfter = async (props) => {
+    const engine = new TravelEngine({ providers: [new FailingProvider('p', Object.assign(new Error('no'), props))], cache: new MemoryCache({ maxEntries: 0 }) });
+    for (let i = 0; i < 3; i += 1) await engine.search('flights', { from: 'LAX', to: 'JFK' });
+    const { failures, open } = engine.readiness().providers[0].circuit;
+    return [failures, open];
+  };
+  // It answered, and turned down what this caller asked for.
+  for (const statusCode of [400, 404, 422]) assert.deepEqual(await failuresAfter({ statusCode }), [0, false], String(statusCode));
+  for (const statusCode of [401, 403, 408, 429, 500, 504, undefined]) assert.deepEqual(await failuresAfter({ statusCode }), [3, true], String(statusCode));
 });
 
 test('one client cannot use up a metered provider for everybody', async () => {

@@ -359,7 +359,8 @@ GET /v1/airport/info?code=LAX
 GET /v1/flights/live?icao24=4b1814
 ```
 
-The dates above are placeholders; use any date that is today or later (past dates return a `400`).
+The dates above are placeholders; use any date that is today or later (past dates, and dates more than a
+year ahead, return a `400`). A hotel search needs both `checkin` and `checkout`.
 `GET /` returns the same examples with live, always-valid future dates. Flight `from`/`to` and the
 airport `code` are 3-letter IATA or 4-letter ICAO codes; hotels and cars accept a free-text `city`.
 

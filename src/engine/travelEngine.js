@@ -17,6 +17,9 @@ const RANKING_POLICY = Object.freeze({ basis: 'comparable all-in total', paidPla
 // What a watch is priced in when neither the caller nor BASE_CURRENCY says.
 const DEFAULT_CURRENCY = 'USD';
 const MAX_NOTIFY_URL_LENGTH = 2048;
+// A result that misses a source because it failed is kept only this long: enough
+// to absorb repeated clicks, and gone soon after the source is back.
+const INCOMPLETE_TTL_MS = 5000;
 
 export class TravelEngine {
   constructor({
@@ -113,7 +116,7 @@ export class TravelEngine {
       const value = await this.executeSearch(type, validatedQuery, { caller, refused });
       this.metrics.observe('search.duration_ms', Date.now() - startedAt, { type });
       return value;
-    });
+    }, (value) => (isComplete(value) ? this.cache.ttlMs : Math.min(INCOMPLETE_TTL_MS, this.cache.ttlMs)));
     if (!loaded) this.metrics.increment('search.cache_hit', { type });
     return result;
   }
@@ -506,13 +509,26 @@ export class TravelEngine {
       return { provider: provider.name, offers };
     } catch (err) {
       clearTimeout(timeout);
-      this.circuitBreaker.recordFailure(provider.name);
+      if (!isRefusedRequest(err)) this.circuitBreaker.recordFailure(provider.name);
       this.metrics.increment('provider.failure', { provider: provider.name, type });
       this.logger?.warn('Provider search failed', { provider: provider.name, type, error: err.message });
       err.provider = provider.name;
       throw err;
     }
   }
+}
+
+// True when every source answered. One that is over its daily limit does not
+// count: the cache key already says that it is missing.
+function isComplete({ providers }) {
+  return providers.every((provider) => !provider.error || provider.error === 'daily_limit');
+}
+
+// True when a provider is up but turned this one request down. That must not
+// close the provider for everybody. A bad key (401, 403), a timeout (408), and a
+// used-up quota (429) affect all requests, so those are failures.
+function isRefusedRequest({ statusCode }) {
+  return statusCode >= 400 && statusCode < 500 && ![401, 403, 408, 429].includes(statusCode);
 }
 
 // Whom a search counts for. A member counts as such and by network address.

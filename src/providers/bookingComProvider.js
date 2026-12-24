@@ -1,4 +1,5 @@
 import { BaseProvider } from './baseProvider.js';
+import { apiRejection } from './apiRejection.js';
 import { normalizeOffer } from '../engine/normalizers.js';
 import { partySize } from '../engine/queryValidation.js';
 import { fetchJson } from '../utils/httpClient.js';
@@ -109,7 +110,7 @@ export class BookingComProvider extends BaseProvider {
     });
 
     if (payload && payload.status === false) {
-      throw new Error(`Booking.com error: ${describeApiError(payload)}`);
+      throw apiRejection('Booking.com', payload);
     }
     const hotels = Array.isArray(payload?.data?.hotels) ? payload.data.hotels : [];
     return hotels.slice(0, MAX_HOTELS)
@@ -208,11 +209,4 @@ function hotelScore(property) {
   if (Number.isFinite(review) && review > 0) return Math.round(review * 10);
   const stars = Number(property.accuratePropertyClass ?? property.propertyClass);
   return Number.isFinite(stars) && stars > 0 ? stars * 20 : null;
-}
-
-function describeApiError(payload) {
-  const message = Array.isArray(payload.message)
-    ? payload.message.map((m) => (typeof m === 'string' ? m : JSON.stringify(m))).join('; ')
-    : payload.message;
-  return message || 'request rejected';
 }

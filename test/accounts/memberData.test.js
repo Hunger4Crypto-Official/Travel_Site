@@ -9,6 +9,8 @@ import { TravelEngine } from '../../src/engine/travelEngine.js';
 import { createScratchDatabase, databaseUrl } from '../helpers/testDatabase.js';
 
 const PASSWORD = 'correct-horse';
+const isoIn = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+const stay = { checkin: isoIn(30), checkout: isoIn(33) };
 
 async function setup({ databaseUrl: url = null, ...over } = {}) {
   const storage = await createStorage({ databaseUrl: url });
@@ -23,7 +25,7 @@ async function setup({ databaseUrl: url = null, ...over } = {}) {
     const order = (fields) => storage.orders.create({ owner, type: 'hotels', status: 'confirmed', providerRef: 'r', live: false, passengers: [{ givenName: 'Ada', familyName: 'Lovelace' }], contact: { email }, price: { total: 100, currency: 'USD' }, ...fields });
     await storage.ledger.record({ owner: user.id, type: 'earn', points: 100, balanceAfter: 100 });
     await storage.idempotency.begin(`key-${user.id}`, 'f', owner);
-    await engine.createAlert('hotels', { city: 'Lisbon', threshold: 90 }, { principal: owner });
+    await engine.createAlert('hotels', { city: 'Lisbon', ...stay, threshold: 90 }, { principal: owner });
     auditLog.record({ actor: user.id, action: 'account.signup' });
     auditLog.record({ actor: owner, action: 'order.create' });
     return { user, token, owner, order };

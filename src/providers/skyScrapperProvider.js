@@ -1,4 +1,5 @@
 import { BaseProvider } from './baseProvider.js';
+import { apiRejection } from './apiRejection.js';
 import { normalizeOffer } from '../engine/normalizers.js';
 import { partySize } from '../engine/queryValidation.js';
 import { fetchJson } from '../utils/httpClient.js';
@@ -114,7 +115,7 @@ export class SkyScrapperProvider extends BaseProvider {
     });
 
     if (payload && payload.status === false) {
-      throw new Error(`Sky-Scrapper error: ${describeApiError(payload)}`);
+      throw apiRejection('Sky-Scrapper', payload);
     }
     const itineraries = Array.isArray(payload?.data?.itineraries) ? payload.data.itineraries : [];
     return itineraries.slice(0, MAX_ITINERARIES)
@@ -210,11 +211,4 @@ function clampInt(value, min, max, fallback) {
   const n = Number.parseInt(value, 10);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, n));
-}
-
-function describeApiError(payload) {
-  const message = Array.isArray(payload.message)
-    ? payload.message.map((m) => (typeof m === 'string' ? m : JSON.stringify(m))).join('; ')
-    : payload.message;
-  return message || 'request rejected';
 }

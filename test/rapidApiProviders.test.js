@@ -360,6 +360,15 @@ test('BookingComProvider returns [] when the city cannot be resolved', async () 
   assert.deepEqual(await provider.search('hotels', {}), []);
 });
 
+test('a rejection with a list of complaints is a bad request, any other a provider failure', async () => {
+  const statusFor = async (Provider, fetchImpl, type, query) => new Provider({ apiKey: 'k', fetchImpl }).search(type, query).then(() => 'none', (err) => err.statusCode ?? null);
+  for (const [message, statusCode] of [[['arrival_date is required'], 400], ['quota exceeded', null], [undefined, null]]) {
+    const rejection = { status: false, message };
+    assert.equal(await statusFor(BookingComProvider, bookingFetch({ hotels: rejection }), 'hotels', { city: 'Las Vegas' }), statusCode);
+    assert.equal(await statusFor(SkyScrapperProvider, skyFetch({ flights: rejection }), 'flights', { from: 'LAX', to: 'JFK' }), statusCode);
+  }
+});
+
 test('BookingComProvider surfaces an API rejection as an error', async () => {
   const fetchImpl = bookingFetch({ hotels: { status: false, message: 'arrival_date is required' } });
   const provider = new BookingComProvider({ apiKey: 'k', fetchImpl });

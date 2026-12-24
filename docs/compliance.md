@@ -102,7 +102,8 @@ set of real issues before any keys were deployed:
   service fee cannot be forged from a client-supplied price.
 - **Fail-closed webhooks.** The billing webhook refuses to apply anything unless a webhook secret is
   configured and the signature verifies, closing an unauthenticated tier-downgrade.
-- **Rate limiting.** Signup/login are limited per IP (brute-force / event-loop-DoS guard),
+- **Rate limiting.** Signup/login are limited per IP (brute-force / event-loop-DoS guard), new
+  accounts also per IP and day,
   wrong passwords are limited per account whatever address they come from, and the
   write/AI routes per principal, and the concierge and holidays routes per IP; all return `429` with
   `Retry-After`.
@@ -192,7 +193,7 @@ whenever something new is stored about a person.
 | Passenger names, contact email and phone, what was booked, prices, trip destination and dates | `orders` table or `ORDERS_FILE`, as plain text | Account deletion. Real bookings then stay without names and contact details, linked to nobody, for `ORDER_RETENTION_DAYS` (7 years) |
 | Copies of booking and payment answers, which can repeat names and contact details | `idempotency_keys` table or `IDEMPOTENCY_FILE` | About a day, or account deletion |
 | Points history | `loyalty_ledger` table or `LOYALTY_FILE` | Account deletion |
-| Price watches: search, target, webhook URL, push address | `price_watches` table or `ALERTS_FILE` | Removal, or account deletion |
+| Price watches: search, target, webhook URL, push address | `price_watches` table or `ALERTS_FILE` | 28 days after the watch ended (after the day of travel, or 90 days without a date), removal, or account deletion |
 | Audit log: member id, action, time (no name or email) | `AUDIT_LOG_FILE` | The newest `AUDIT_LOG_MAX_ENTRIES` are kept, also after account deletion |
 | Trip briefings | The member's own browser | Sign-out |
 

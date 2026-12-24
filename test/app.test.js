@@ -147,6 +147,16 @@ test('the watch sheet calls a price the lowest only when prices can be compared'
   for (const text of [estimate, mixed]) assert.doesNotMatch(text, /lowest/i);
 });
 
+test('a watch for a search without a date says when it ends', async () => {
+  const note = /This search has no date, so the watch ends after 90 days/;
+  const dated = watchApp();
+  await dated.app.createWatch();
+  assert.doesNotMatch(dated.body.text, note);
+  const undated = watchApp({ setup: 'delete state.lastQuery.query.date;' });
+  await undated.app.createWatch();
+  assert.match(undated.body.text, note);
+});
+
 test('the watch sheet is plain about demo prices', async () => {
   const { app, body } = watchApp({ setup: "state.offers[0].freshness='demo';" });
   await app.createWatch();
@@ -174,12 +184,13 @@ test('a member can have the watch notify this device', async () => {
 
 test('the watch list shows target, last price, and state', async () => {
   const watch = (fields) => ({ id: 'w', type: 'flights', query: { from: 'LAX', to: 'JFK', date: '2027-05-01' }, currency: 'USD', threshold: 250, lastPrice: null, active: true, triggered: false, ...fields });
-  const { app, run } = watchApp({ alertsList: { alerts: [watch(), watch({ lastPrice: 240, triggered: true }), watch({ active: false, threshold: null })] } });
+  const { app, run } = watchApp({ alertsList: { alerts: [watch(), watch({ lastPrice: 240, triggered: true }), watch({ active: false, threshold: null }), watch({ query: { from: 'LAX', to: 'JFK' }, endsAt: Date.UTC(2027, 2, 9, 12) })] } });
   await app.loadWatches();
-  const [waiting, reached, ended] = run("document.getElementById('watchList')").children.map((line) => line.text);
+  const [waiting, reached, ended, undated] = run("document.getElementById('watchList')").children.map((line) => line.text);
   assert.match(waiting, /LAX to JFK watching.*2027.*Target USD 250.*no live price seen yet/);
   assert.match(reached, /target reached.*last price USD 240/);
   assert.match(ended, /ended.*No target set/);
+  assert.match(undated, /flights until .*2027/);
 });
 
 test('the sign-up screen promises only what a free account gets', () => {

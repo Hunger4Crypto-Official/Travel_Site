@@ -6,7 +6,7 @@
 # a trusted reverse proxy (nginx, Caddy, etc.) on the host that terminates TLS,
 # adds HSTS, and OVERWRITES X-Forwarded-For with the real client IP, then set
 # TRUST_PROXY_HOPS=1. Without that setting every visitor behind the proxy shares
-# one rate limit; with it but no proxy, a client could forge its address. Change
+# one rate limit and one daily allowance of searches and sign-ups; with it but no proxy, a client could forge its address. Change
 # APP_BIND only when the proxy runs on another machine, on a private network.
 #
 # Compose stops with an error until SESSION_SECRET, OFFER_SIGNING_SECRET, and
@@ -57,9 +57,13 @@ services:
       RATE_LIMIT_CAPACITY: ${RATE_LIMIT_CAPACITY:-}
       RATE_LIMIT_REFILL_PER_MINUTE: ${RATE_LIMIT_REFILL_PER_MINUTE:-}
       AUTH_RATE_LIMIT_CAPACITY: ${AUTH_RATE_LIMIT_CAPACITY:-}
+      SIGNUPS_PER_ADDRESS_PER_DAY: ${SIGNUPS_PER_ADDRESS_PER_DAY:-}
       LOGIN_FAILURE_LIMIT: ${LOGIN_FAILURE_LIMIT:-}
       WRITE_RATE_LIMIT_CAPACITY: ${WRITE_RATE_LIMIT_CAPACITY:-}
       ENRICHMENT_RATE_LIMIT_CAPACITY: ${ENRICHMENT_RATE_LIMIT_CAPACITY:-}
+      # Running price watches: in total, and per member.
+      ALERTS_MAX_ENTRIES: ${ALERTS_MAX_ENTRIES:-}
+      ALERTS_MAX_PER_OWNER: ${ALERTS_MAX_PER_OWNER:-}
       # Partner id for Booking.com and Skyscanner links: without it they earn nothing.
       DEMO_AFFILIATE_ID: ${DEMO_AFFILIATE_ID:-}
       # One currency for all prices, so that offers can be compared.

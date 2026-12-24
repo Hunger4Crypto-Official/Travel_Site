@@ -932,6 +932,22 @@ test('checkAlerts deactivates a watch whose query is no longer valid, without cr
   assert.equal(summary.checked, 1);
   assert.equal(store.get(watch.id).active, false);
   assert.match(store.get(watch.id).lastError, /past/);
+  assert.ok(Date.now() - store.get(watch.id).endsAt < 60000, 'its four weeks in the list start now');
+});
+
+test('the sweep deletes watches that ended weeks ago, and the list tells which are over', async () => {
+  let clock = Date.now();
+  const store = new AlertStore({ now: () => clock });
+  const engine = new TravelEngine({ providers: [new MockProvider({ name: 'demo' })], alertStore: store });
+  const { id, active, endsAt } = await engine.createAlert('cars', { city: 'Rome' }, {});
+  assert.deepEqual([active, endsAt], [true, clock + 90 * 86400000]);
+  store.update(id, { endsAt: clock - 1 });
+  assert.equal((await engine.listAlerts({})).alerts[0].active, false);
+  assert.deepEqual(await engine.checkAlerts(), { checked: 0, triggered: 0 });
+  assert.ok(store.get(id));
+  clock += 28 * 86400000;
+  await engine.checkAlerts();
+  assert.equal(store.get(id), null);
 });
 
 test('a watch removed while its price was looked up notifies nobody', async () => {

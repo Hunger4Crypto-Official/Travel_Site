@@ -842,6 +842,7 @@ async function createWatch(){
   sheet.appendChild(sub(now||'These are demo prices. The watch starts working once a live source covers this search.',''));
   const parts=[field('w_target','Your target total ('+esc(currency)+')','type="number" min="1" step="any" inputmode="decimal" required')];
   if(pushKey) parts.push(el('<label style="display:flex;gap:10px;align-items:center;margin-bottom:12px"><input id="w_push" type="checkbox" style="appearance:auto;-webkit-appearance:auto;width:20px;height:20px;padding:0;flex:none"> Notify me on this device</label>'));
+  if(!watched.query.date&&!watched.query.checkin) parts.push(sub('This search has no date, so the watch ends after 90 days.','margin:0 2px 8px;font-size:12px'));
   parts.push(sub('We check regularly and mark the watch under Account, Price watches when the total reaches your target. We do not send email.','margin:0 2px 14px;font-size:12px'));
   sheet.appendChild(form(parts,'Start watching','Saving...',async()=>{
     const target=Number(q('w_target'));
@@ -875,7 +876,7 @@ async function loadWatches(){
     if(!d.alerts.length){ box.appendChild(sub('No watches yet. Choose "Watch price" on a search.')); return; }
     d.alerts.forEach(a=>{
       const asked=a.query||{}, desc=a.type==='flights'?asked.from+' to '+asked.to:(asked.city||a.type);
-      const when=days(asked.date||asked.checkin,asked.returnDate||asked.checkout||asked.dropoff);
+      const when=days(asked.date||asked.checkin,asked.returnDate||asked.checkout||asked.dropoff)||(a.active&&a.endsAt?'until '+days(new Date(a.endsAt).toISOString().slice(0,10)):'');
       const target=a.threshold==null?'No target set':'Target '+esc(money({total:a.threshold,currency:a.currency}));
       const last=a.lastPrice==null?'no live price seen yet':'last price '+esc(money({total:a.lastPrice,currency:a.currency}));
       const line=el('<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--card-border)"><div>'+esc(desc)+' '+watchStatus(a)+'<div class="sub" style="margin:3px 0 0;font-size:12px">'+esc([a.type,when].filter(Boolean).join(' '))+' &middot; '+target+' &middot; '+last+(a.pushConfigured?' &middot; notifies a device':'')+'</div></div></div>');

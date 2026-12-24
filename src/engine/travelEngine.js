@@ -9,6 +9,7 @@ import { KeyedRateLimiter } from '../utils/rateLimit.js';
 import { MetricsRegistry } from '../observability/metrics.js';
 import { priceHistoryKey } from '../utils/priceHistory.js';
 import { isPushEndpoint } from '../utils/webPush.js';
+import { isRunning } from '../utils/alertStore.js';
 
 // Published on every search response: ranking is cheapest-comparable-total
 // first and placement can never be bought. See /v1/trust.
@@ -357,6 +358,7 @@ export class TravelEngine {
   // first, so all get a turn when the daily search limit cuts a sweep short.
   async checkAlerts() {
     if (!this.alertStore) return { checked: 0, triggered: 0 };
+    await this.alertStore.removeEnded();
     const watches = (await this.alertStore.activeWatches()).sort((a, b) => (a.lastCheckedAt || 0) - (b.lastCheckedAt || 0));
     let checked = 0;
     let triggered = 0;
@@ -375,7 +377,8 @@ export class TravelEngine {
         }
       } catch (err) {
         // Only a search that can no longer be made ends a watch.
-        await this.alertStore.update(watch.id, { active: err.statusCode !== 400, lastCheckedAt: Date.now(), lastError: err.message });
+        const over = err.statusCode === 400 ? { active: false, endsAt: Date.now() } : {};
+        await this.alertStore.update(watch.id, { ...over, lastCheckedAt: Date.now(), lastError: err.message });
       }
     }
     if (checked < watches.length) {
@@ -596,8 +599,9 @@ export function publicAlert(watch) {
     key: watch.key,
     threshold: watch.threshold,
     currency: watch.currency,
-    active: watch.active,
+    active: isRunning(watch, Date.now()),
     createdAt: watch.createdAt,
+    endsAt: watch.endsAt,
     lastPrice: watch.lastPrice,
     lastPriceAt: watch.lastPriceAt ?? null,
     triggered: watch.triggered,

@@ -6,6 +6,7 @@ import { brand } from '../../src/config/brand.js';
 import { handleRequest } from '../../src/routes/router.js';
 import { AccountStore } from '../../src/accounts/accountStore.js';
 import { AccountService } from '../../src/accounts/accountService.js';
+import { KeyedRateLimiter } from '../../src/utils/rateLimit.js';
 import { createSessionManager } from '../../src/accounts/sessions.js';
 
 const logger = { info() {}, warn() {}, error() {}, debug() {} };
@@ -29,8 +30,8 @@ function makeAccountService() {
   return new AccountService({ store, sessions });
 }
 
-async function withServer({ config, engine = fakeEngine(), accountService = makeAccountService() }, fn) {
-  const server = createServer((req, res) => handleRequest(req, res, { engine, brand, logger, config, accountService }));
+async function withServer({ config, engine = fakeEngine(), accountService = makeAccountService(), signupLimiter = null }, fn) {
+  const server = createServer((req, res) => handleRequest(req, res, { engine, brand, logger, config, accountService, signupLimiter }));
   server.listen(0);
   await once(server, 'listening');
   const { port } = server.address();
@@ -231,5 +232,26 @@ test('another site can neither sign a visitor in nor out', async () => {
     for (const headers of [{ origin: base }, { origin: 'https://club.example' }, {}]) {
       assert.equal((await post('login', member, headers)).status, 200, JSON.stringify(headers));
     }
+  });
+});
+
+test('one address can open only so many accounts a day, and mistakes do not count', async () => {
+  const signupLimiter = new KeyedRateLimiter({ capacity: 2, refillPerMinute: 2 / 1440 });
+  await withServer({ config: { ...baseConfig, trustProxyHops: 1 }, signupLimiter }, async (base) => {
+    const join = (email, from, password = 'correct-horse') => fetch(`${base}/v1/auth/signup`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': from }, body: JSON.stringify({ email, password })
+    });
+    assert.equal((await join('one@example.com', '192.0.2.1')).status, 201);
+    assert.equal((await join('one@example.com', '192.0.2.1')).status, 409);
+    assert.equal((await join('two@example.com', '192.0.2.1', 'short')).status, 400);
+    assert.equal((await join('two@example.com', '192.0.2.1')).status, 201);
+    const refused = await join('three@example.com', '192.0.2.1');
+    assert.equal(refused.status, 429);
+    assert.match((await refused.json()).error.message, /Too many accounts were created from your network today/);
+    assert.equal(refused.headers.get('retry-after'), '43200');
+    // Signing in still works there, and signing up elsewhere.
+    const login = await fetch(`${base}/v1/auth/login`, { method: 'POST', headers: { 'x-forwarded-for': '192.0.2.1' }, body: JSON.stringify({ email: 'one@example.com', password: 'correct-horse' }) });
+    assert.equal(login.status, 200);
+    assert.equal((await join('three@example.com', '192.0.2.2')).status, 201);
   });
 });

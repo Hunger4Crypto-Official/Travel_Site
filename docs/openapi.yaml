@@ -389,7 +389,7 @@ paths:
         - ApiKeyAuth: []
       summary: List the caller's price alerts / saved searches (owner-scoped by session or API key).
       responses:
-        '200': { description: 'The caller''s watches (target, currency, last real price, state) and `pushPublicKey`, the VAPID key to subscribe a browser with, or null when push is off.' }
+        '200': { description: 'The caller''s watches (target, currency, last real price, state, and `endsAt`, when it ends in ms since 1970; an ended one has `active` false and is deleted 28 days later) and `pushPublicKey`, the VAPID key to subscribe a browser with, or null when push is off.' }
         '401': { description: Not signed in. }
     post:
       security:
@@ -420,7 +420,7 @@ paths:
         '400': { description: Invalid body or query. }
         '401': { description: Not signed in. }
         '404': { description: Alerts are disabled. }
-        '409': { description: The caller already has the maximum number of watches. }
+        '409': { description: The caller already has the maximum number of running watches. }
         '429': { description: Too many requests. }
         '503': { description: The deployment is not accepting more watches. }
     delete:
@@ -479,6 +479,7 @@ paths:
         '400': { description: Invalid email or weak password. }
         '404': { description: Accounts are not enabled on this deployment. }
         '409': { description: An account with that email already exists. }
+        '429': { description: 'Too many attempts, or too many new accounts today, from this address. See Retry-After.' }
   /v1/auth/login:
     post:
       security: []

@@ -70,8 +70,9 @@ Per-IP rate limits and abuse controls depend on the real client IP.
 - Never expose the app port directly to the public internet; only the trusted
   proxy should reach it. The compose file publishes it on `127.0.0.1` and trusts
   no proxy by default. When you put a proxy on that host, set
-  `TRUST_PROXY_HOPS=1`, or all visitors share one rate limit and one client's part of the daily
-  provider searches (`PROVIDER_DAILY_CLIENT_PERCENT`).
+  `TRUST_PROXY_HOPS=1`, or all visitors share one rate limit, one client's part of the daily
+  provider searches (`PROVIDER_DAILY_CLIENT_PERCENT`), and the new accounts of one address
+  (`SIGNUPS_PER_ADDRESS_PER_DAY`, 20): the 21st member of the day could not join.
 - An existing compose deployment that relied on the old default database
   password must set `POSTGRES_PASSWORD=travel` to keep reading its volume, then
   change it with `ALTER USER`.

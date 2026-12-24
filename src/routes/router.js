@@ -107,7 +107,7 @@ export async function handleRequest(req, res, deps) {
   }
 }
 
-async function routeRequest(req, res, { engine, brand, logger, config, openapiSpec = null, pages = {}, assets = {}, accountService = null, bookingService = null, billingService = null, loyaltyService = null, assistantService = null, authLimiter = null, writeLimiter = null, enrichmentLimiter = null, offerSecret = null, idempotencyStore = null, auditLog = null, holidays = null, concierge = null, storage = null, memberData = null }) {
+async function routeRequest(req, res, { engine, brand, logger, config, openapiSpec = null, pages = {}, assets = {}, accountService = null, bookingService = null, billingService = null, loyaltyService = null, assistantService = null, authLimiter = null, signupLimiter = null, writeLimiter = null, enrichmentLimiter = null, offerSecret = null, idempotencyStore = null, auditLog = null, holidays = null, concierge = null, storage = null, memberData = null }) {
   const context = createRequestContext(req);
   setHeaders(res, responseHeaders({ requestId: context.requestId, origin: req.headers.origin, allowedOrigins: config.allowedOrigins }));
 
@@ -124,11 +124,11 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
   );
   // Sends a 429 and returns true when the keyed limiter is exhausted, else
   // false. Callers do `if (throttled(...)) return;` since the response is sent.
-  const throttled = (limiter, key) => {
+  const throttled = (limiter, key, message = 'Too many requests. Please slow down.') => {
     if (!limiter || limiter.consume(key)) return false;
     const retryAfter = limiter.retryAfterSeconds();
     res.setHeader('Retry-After', String(retryAfter));
-    fail(429, 'Too many requests. Please slow down.', { retryAfter });
+    fail(429, message, { retryAfter });
     return true;
   };
   // Runs a money or booking mutation at most once per Idempotency-Key and sends
@@ -323,7 +323,13 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
         '/v1/auth/login': ['login', 'account.login'],
         '/v1/auth/reset': ['resetPassword', 'account.password_reset']
       }[pathname];
-      const result = await accountService[act](body);
+      const address = clientIp(req, config.trustProxyHops);
+      if (act === 'signup' && throttled(signupLimiter, address, 'Too many accounts were created from your network today. Please try again later.')) return;
+      const result = await accountService[act](body).catch((err) => {
+        // Only accounts that were created count, not typing errors.
+        if (act === 'signup') signupLimiter?.refund(address);
+        throw err;
+      });
       res.setHeader('Set-Cookie', sessionCookie(result.token, config));
       audit({ actor: result.user.id, action });
       return ok(pathname === '/v1/auth/signup' ? 201 : 200, { user: result.user }, { principal: `user:${result.user.id}` });

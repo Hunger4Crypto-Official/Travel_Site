@@ -58,6 +58,16 @@ test('production refuses to start without durable storage, or with a database it
   assert.doesNotMatch(unreachable.output(), /not-logged/);
 });
 
+test('the daily limit for new accounts reaches the sign-up route', async () => {
+  const server = await startServer({ SIGNUPS_PER_ADDRESS_PER_DAY: '1' });
+  try {
+    assert.equal((await post(`${server.base}/v1/auth/signup`, credentials)).status, 201);
+    assert.equal((await post(`${server.base}/v1/auth/signup`, { ...credentials, email: 'second@example.com' })).status, 429);
+  } finally {
+    await server.stop();
+  }
+});
+
 test('development starts in memory with a warning, and survives malformed requests', async () => {
   const server = await startServer();
   try {

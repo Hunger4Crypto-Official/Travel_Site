@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS price_watches (
 );
 
 CREATE INDEX IF NOT EXISTS price_watches_owner_idx ON price_watches (owner);
+CREATE INDEX IF NOT EXISTS price_watches_ends_idx ON price_watches (((data->>'endsAt')::bigint));
 `
   }
 ];

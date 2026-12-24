@@ -19,7 +19,7 @@
 import { randomUUID } from 'node:crypto';
 import { MIGRATIONS } from './migrations.js';
 import { IDEMPOTENCY_TTL_MS } from '../utils/idempotencyStore.js';
-import { DEFAULT_MAX_ENTRIES, DEFAULT_MAX_PER_OWNER, newWatch, ownerFull, storeFull } from '../utils/alertStore.js';
+import { DEFAULT_MAX_ENTRIES, DEFAULT_MAX_PER_OWNER, KEEP_ENDED_MS, isRunning, newWatch, ownerFull, storeFull } from '../utils/alertStore.js';
 
 // Any fixed number works; it only has to be the same in every instance, so
 // that two of them starting together do not apply the same migration twice.
@@ -407,21 +407,27 @@ export function createPostgresStores({
     }
   };
 
+  // Matches isRunning() in src/utils/alertStore.js. $1 is the current time.
+  const RUNNING = "data->>'active' <> 'false' AND (data->>'endsAt')::bigint > $1::bigint";
+
   const watches = {
     // The limits keep the sweep affordable. They are checked inside the insert, so
     // that only requests running at the same moment can pass one by a few.
     async create(input = {}) {
-      const { id, owner, createdAt, ...data } = newWatch(input, { id: idFactory(), now: now() });
+      const timestamp = now();
+      const { id, owner, createdAt, ...data } = newWatch(input, { id: idFactory(), now: timestamp });
+      await watches.removeEnded();
       const { rows } = await query(
         `INSERT INTO price_watches (id, owner, data, created_at)
-         SELECT $1::text, $2::text, $3::jsonb, $4::bigint
-         WHERE (SELECT COUNT(*) FROM price_watches WHERE owner = $2::text) < $5::int
-           AND (SELECT COUNT(*) FROM price_watches) < $6::int
+         SELECT $2::text, $3::text, $4::jsonb, $1::bigint
+         WHERE (SELECT COUNT(*) FROM price_watches WHERE owner = $3::text AND ${RUNNING}) < $5::int
+           AND (SELECT COUNT(*) FROM price_watches WHERE ${RUNNING}) < $6::int
          RETURNING *`,
-        [id, owner, data, createdAt, maxWatchesPerOwner, maxWatches]
+        [createdAt, id, owner, data, maxWatchesPerOwner, maxWatches]
       );
       if (rows.length > 0) return mapWatchRow(rows[0]);
-      throw (await watches.list(owner)).length >= maxWatchesPerOwner ? ownerFull(maxWatchesPerOwner) : storeFull();
+      const running = (await watches.list(owner)).filter((watch) => isRunning(watch, timestamp));
+      throw running.length >= maxWatchesPerOwner ? ownerFull(maxWatchesPerOwner) : storeFull();
     },
 
     async get(id) {
@@ -435,8 +441,13 @@ export function createPostgresStores({
     },
 
     async activeWatches() {
-      const { rows } = await query("SELECT * FROM price_watches WHERE data->>'active' <> 'false'");
+      const { rows } = await query(`SELECT * FROM price_watches WHERE ${RUNNING}`, [now()]);
       return rows.map(mapWatchRow);
+    },
+
+    async removeEnded() {
+      const { rows } = await query("DELETE FROM price_watches WHERE (data->>'endsAt')::bigint <= $1::bigint RETURNING id", [now() - KEEP_ENDED_MS]);
+      return rows.length;
     },
 
     async update(id, patch = {}) {

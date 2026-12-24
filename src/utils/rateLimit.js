@@ -63,6 +63,12 @@ export class KeyedRateLimiter {
     return Math.max(1, Math.ceil((60 * tokens) / (this.refillPerMinute || 1)));
   }
 
+  // Give back tokens that were taken for something that did not happen.
+  refund(key, tokens = 1) {
+    const bucket = this.buckets.get(key);
+    if (bucket) bucket.tokens = Math.min(bucket.capacity, bucket.tokens + tokens);
+  }
+
   // Give a key its full allowance back.
   reset(key) {
     this.buckets.delete(key);

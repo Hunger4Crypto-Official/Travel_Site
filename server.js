@@ -153,9 +153,10 @@ const offerSecret = config.offerSigningSecret || randomBytes(32).toString('hex')
 const bookingService = createBookingService(config, { loyalty: loyaltyService, offerSecret, store: storage.orders, transaction: storage.transaction });
 
 // Per-client rate limiting for the sensitive routes the engine limiter does not
-// cover: auth (per IP, strict), the write/AI routes (per principal or IP), and
+// cover: auth (per IP, strict), new accounts (per IP and day), the write/AI routes (per principal or IP), and
 // the enrichment routes, which spend free allowances every visitor shares.
 const authLimiter = new KeyedRateLimiter({ capacity: config.authRateLimitCapacity, refillPerMinute: config.authRateLimitCapacity });
+const signupLimiter = new KeyedRateLimiter({ capacity: config.signupsPerAddressPerDay, refillPerMinute: config.signupsPerAddressPerDay / 1440, maxKeys: 50000 });
 const writeLimiter = new KeyedRateLimiter({ capacity: config.writeRateLimitCapacity, refillPerMinute: config.writeRateLimitCapacity });
 const enrichmentLimiter = new KeyedRateLimiter({ capacity: config.enrichmentRateLimitCapacity, refillPerMinute: config.enrichmentRateLimitCapacity });
 
@@ -187,7 +188,7 @@ const places = createPlaces({ fetchJson, enabled: config.conciergeEnabled, timeo
 const guides = createGuides({ fetchJson, enabled: config.conciergeEnabled, timeoutMs: config.providerTimeoutMs });
 const concierge = createConcierge({ weather, places, guides, holidays });
 
-const server = createServer((req, res) => handleRequest(req, res, { engine, brand, logger, config, openapiSpec, pages, assets, accountService, bookingService, billingService, loyaltyService, assistantService, authLimiter, writeLimiter, enrichmentLimiter, offerSecret, idempotencyStore: storage.idempotency, auditLog, holidays, concierge, storage, memberData }));
+const server = createServer((req, res) => handleRequest(req, res, { engine, brand, logger, config, openapiSpec, pages, assets, accountService, bookingService, billingService, loyaltyService, assistantService, authLimiter, signupLimiter, writeLimiter, enrichmentLimiter, offerSecret, idempotencyStore: storage.idempotency, auditLog, holidays, concierge, storage, memberData }));
 
 server.listen(config.port, () => {
   logger.info('Server started', { service: brand.name, acronym: brand.acronym, port: config.port, nodeEnv: config.nodeEnv });

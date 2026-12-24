@@ -52,8 +52,10 @@ commitments and enforces each one in the API contract:
 A **watch** is a saved search; give it a `threshold` and it becomes a price alert. Watches are
 owner-scoped by the authenticated principal (the signed-in member `user:<id>` or an API-key
 fingerprint), so callers only see and delete their own; signed-out callers get `401`. Each owner can
-keep `ALERTS_MAX_PER_OWNER` watches (25), and a full store refuses new ones rather than dropping
-anyone's. A background sweep (`ALERTS_CHECK_INTERVAL_MS`, hourly by default)
+keep `ALERTS_MAX_PER_OWNER` running watches (25), and a full store refuses new ones rather than dropping
+anyone's. A watch ends after the day of travel, or after 90 days when the search has no date. Ended
+ones do not count and are deleted after 28 days. One address can open `SIGNUPS_PER_ADDRESS_PER_DAY`
+accounts (20), so it takes far more than one to fill the store (`ALERTS_MAX_ENTRIES`). A background sweep (`ALERTS_CHECK_INTERVAL_MS`, hourly by default)
 re-runs each watch cache-shared with normal search, records the price into price memory, and marks
 a watch `triggered` the first time its cheapest total crosses at/below the threshold (resetting when
 it climbs back). Manage them at `/v1/alerts` (`GET` list, `POST` create, `DELETE ?id=`).

@@ -19,6 +19,7 @@ import { createScratchDatabase, skipWithoutDatabase } from '../helpers/testDatab
 
 const watchLimits = { alertsMaxEntries: 5, alertsMaxPerOwner: 2 };
 const memoryConfig = { databaseUrl: null, ...watchLimits };
+const DAY_MS = 86400000;
 let emails = 0;
 const email = () => `member${(emails += 1)}@example.com`;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 2)); // distinct createdAt values
@@ -138,7 +139,7 @@ function contract(name, open, options = {}) {
       const search = { type: 'hotels', query: { city: 'Lisbon' }, key: 'k', threshold: 90.5, currency: 'EUR', notifyUrl: 'https://a.example/x', pushEndpoint: 'https://b.example/y' };
       const first = await watches.create({ owner, ...search });
       assert.deepEqual(first, {
-        id: first.id, owner, ...search, createdAt: first.createdAt, active: true, lastPrice: null,
+        id: first.id, owner, ...search, createdAt: first.createdAt, endsAt: first.createdAt + 90 * DAY_MS, active: true, lastPrice: null,
         lastPriceAt: null, triggered: false, lastTriggeredAt: null, lastCheckedAt: null
       });
       assert.equal(typeof first.createdAt, 'number');
@@ -156,7 +157,8 @@ function contract(name, open, options = {}) {
       const active = (await watches.activeWatches()).map((watch) => watch.id);
       assert.ok(active.includes(first.id) && !active.includes(second.id));
 
-      const others = [1, 2, 3].map(() => `user:${email()}`);
+      // The ended watch no longer counts, so four more fill the store.
+      const others = [1, 2, 3, 4].map(() => `user:${email()}`);
       for (const other of others) await watches.create({ owner: other, type: 'cars' });
       await assert.rejects(async () => watches.create({ owner: 'user:late', type: 'cars' }), (err) => err.statusCode === 503 && err.expose);
 
@@ -166,6 +168,38 @@ function contract(name, open, options = {}) {
       assert.equal(await watches.removeOwner(owner), 0);
       assert.equal((await watches.list(others[0])).length, 1);
       for (const other of others) await watches.removeOwner(other);
+    });
+
+    test('watches: ended ones do not count towards the limits and are deleted after four weeks', async () => {
+      const { watches } = storage;
+      const owners = Array.from({ length: 3 }, () => `user:${email()}`);
+      const create = async (owner, query) => watches.create({ owner, type: 'cars', query });
+      const dated = await create(owners[0], { city: 'Rome', date: new Date(Date.now() + 30 * DAY_MS).toISOString().slice(0, 10) });
+      assert.equal(dated.endsAt, Date.parse(dated.query.date) + DAY_MS);
+      const all = [dated];
+      for (const owner of [owners[0], owners[1], owners[1], owners[2]]) all.push(await create(owner));
+      await assert.rejects(async () => create(owners[0]), (err) => err.statusCode === 409);
+      await assert.rejects(async () => create(`user:${email()}`), (err) => err.statusCode === 503);
+
+      // One way to end is that its time is up, the other that its search is refused.
+      await watches.update(all[0].id, { endsAt: Date.now() - 1 });
+      await watches.update(all[1].id, { active: false });
+      assert.ok(!(await watches.activeWatches()).some((watch) => watch.owner === owners[0]));
+      const next = [await create(owners[0]), await create(owners[0])];
+      assert.equal((await watches.list(owners[0])).length, 4);
+      await assert.rejects(async () => create(owners[0]), (err) => err.statusCode === 409);
+      await assert.rejects(async () => create(`user:${email()}`), (err) => err.statusCode === 503);
+
+      assert.equal(await watches.removeEnded(), 0);
+      await watches.update(all[0].id, { endsAt: Date.now() - 28 * DAY_MS - 1 });
+      assert.equal(await watches.removeEnded(), 1);
+      assert.equal(await watches.get(all[0].id), null);
+      // Saving a watch cleans up as well, where no sweep runs.
+      await watches.update(all[1].id, { endsAt: Date.now() - 28 * DAY_MS - 1 });
+      await watches.remove(next[0].id, owners[0]);
+      await create(owners[0]);
+      assert.equal(await watches.get(all[1].id), null);
+      for (const owner of owners) await watches.removeOwner(owner);
     });
 
     test('one member can be removed from every store without touching another', async () => {

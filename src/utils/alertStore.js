@@ -2,13 +2,20 @@ import { existsSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { writeJsonlAtomic } from './jsonlFile.js';
 
-export const DEFAULT_MAX_ENTRIES = 1000;
+export const DEFAULT_MAX_ENTRIES = 10000;
 export const DEFAULT_MAX_PER_OWNER = 25;
+const DAY_MS = 86400000;
+// How long a watch for a search without a date runs.
+const UNDATED_WATCH_MS = 90 * DAY_MS;
+// How long an ended watch stays in its owner's list.
+export const KEEP_ENDED_MS = 28 * DAY_MS;
 const VALID_TYPES = new Set(['flights', 'hotels', 'cars']);
 
 // Persistent, owner-scoped store of "watches". A watch is a saved search;
 // when it carries a finite threshold it is a price alert the background sweep
-// can trigger. In-memory by default; pass filePath for zero-dependency JSONL
+// can trigger. Every watch has an end (endsAt). An ended one stays visible for a
+// few weeks, no longer counts towards the limits, and is then deleted by
+// removeEnded(). In-memory by default; pass filePath for zero-dependency JSONL
 // persistence. Persistence is best-effort: a failing write records
 // this.lastPersistError but never breaks the in-memory mutation. With
 // DATABASE_URL, the store of the same shape in src/data/postgresStores.js is
@@ -43,7 +50,10 @@ export class AlertStore {
         const watch = JSON.parse(line);
         // Watches saved without an account, by an earlier version, have no owner
         // who could see or delete them.
-        if (watch && typeof watch.id === 'string' && watch.owner !== 'anonymous') loaded.push(watch);
+        if (watch && typeof watch.id === 'string' && watch.owner !== 'anonymous') {
+          // Saved by a version that let watches run forever.
+          loaded.push({ ...watch, endsAt: watch.endsAt ?? watchEnd(watch.query, this.now()) });
+        }
       } catch {
         // A corrupt line loses one watch, never the whole store.
       }
@@ -54,10 +64,12 @@ export class AlertStore {
 
   create(input = {}) {
     const watch = newWatch(input, { id: this.idFactory(), now: this.now() });
+    this.removeEnded();
+    const running = this.activeWatches();
     // A full store turns new watches away. It never removes one to make room,
     // because that one belongs to somebody else.
-    if (this.list(watch.owner).length >= this.maxPerOwner) throw ownerFull(this.maxPerOwner);
-    if (this.watches.size >= this.maxEntries) throw storeFull();
+    if (running.filter(({ owner }) => owner === watch.owner).length >= this.maxPerOwner) throw ownerFull(this.maxPerOwner);
+    if (running.length >= this.maxEntries) throw storeFull();
     this.watches.set(watch.id, watch);
     this.persist();
     return watch;
@@ -98,7 +110,15 @@ export class AlertStore {
   }
 
   activeWatches() {
-    return [...this.watches.values()].filter((watch) => watch.active !== false);
+    return [...this.watches.values()].filter((watch) => isRunning(watch, this.now()));
+  }
+
+  // Deletes the watches that ended weeks ago.
+  removeEnded() {
+    const ended = [...this.watches.values()].filter((watch) => watch.endsAt <= this.now() - KEEP_ENDED_MS);
+    for (const watch of ended) this.watches.delete(watch.id);
+    if (ended.length > 0) this.persist();
+    return ended.length;
   }
 
   persist() {
@@ -115,6 +135,17 @@ export class AlertStore {
   }
 }
 
+export function isRunning(watch, now) {
+  return watch.active !== false && watch.endsAt > now;
+}
+
+// When a watch is over: after the day of travel, from when on its search is
+// refused, or after a fixed time when the search names no day.
+function watchEnd(query, now) {
+  const travelDay = Date.parse(query?.date ?? query?.checkin);
+  return Number.isNaN(travelDay) ? now + UNDATED_WATCH_MS : travelDay + DAY_MS;
+}
+
 // A complete new watch from what the caller sent, or a 400.
 export function newWatch(input, { id, now }) {
   const type = input.type;
@@ -128,17 +159,19 @@ export function newWatch(input, { id, now }) {
     }
     threshold = input.threshold;
   }
+  const query = input.query && typeof input.query === 'object' ? input.query : {};
   return {
     id,
     owner: typeof input.owner === 'string' ? input.owner : 'anonymous',
     type,
-    query: input.query && typeof input.query === 'object' ? input.query : {},
+    query,
     key: typeof input.key === 'string' ? input.key : null,
     threshold,
     currency: typeof input.currency === 'string' ? input.currency : null,
     notifyUrl: typeof input.notifyUrl === 'string' ? input.notifyUrl : null,
     pushEndpoint: typeof input.pushEndpoint === 'string' ? input.pushEndpoint : null,
     createdAt: now,
+    endsAt: watchEnd(query, now),
     active: true,
     lastPrice: null,
     lastPriceAt: null,

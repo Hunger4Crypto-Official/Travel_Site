@@ -39,7 +39,9 @@ test('loadConfig applies safe defaults with an empty environment', () => {
 
   assert.equal(config.alertsEnabled, true);
   assert.equal(config.alertsFile, null);
-  assert.equal(config.alertsMaxEntries, 1000);
+  assert.equal(config.alertsMaxEntries, 10000);
+  // One address must not be able to fill the watch store within weeks.
+  assert.ok(config.alertsMaxEntries >= 14 * config.signupsPerAddressPerDay * config.alertsMaxPerOwner);
   assert.equal(config.alertsCheckIntervalMs, 3600000);
   assert.equal(config.alertsWebhooksEnabled, false);
 

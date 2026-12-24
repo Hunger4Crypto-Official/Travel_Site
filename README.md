@@ -470,7 +470,9 @@ npm start
 The server defaults to `http://localhost:3000`. A `.env` file next to `server.js` is loaded
 automatically (real environment variables always take precedence); with no keys set, the engine
 runs on the demo + no-key providers. Add credentials to `.env` and restart; the matching real
-providers register themselves and the demo stops serving those verticals.
+providers register themselves and the demo stops serving those verticals. A comment may follow a
+value after a space, as in `.env.example`; quote a value that contains a space followed by `#`. An
+on/off setting must be exactly `true` or `false`, or the server does not start.
 
 ## Test
 

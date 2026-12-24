@@ -191,6 +191,9 @@ test('loadConfig auth flag: explicit REQUIRE_API_KEY and production-without-keys
 test('loadConfig rejects invalid integers and treats empty values as defaults', () => {
   assert.throws(() => loadConfig({ PORT: 'abc' }), /PORT must be a non-negative integer/);
   assert.throws(() => loadConfig({ CACHE_TTL_MS: '-5' }), /CACHE_TTL_MS must be a non-negative integer/);
+  // An on/off setting is never guessed at: "False" or "no" used to leave it on.
+  assert.throws(() => loadConfig({ BILLING_ENABLED: 'False' }), /BILLING_ENABLED must be true or false/);
+  assert.throws(() => loadConfig({ REQUIRE_API_KEY: '1' }), /REQUIRE_API_KEY must be true or false/);
   assert.equal(loadConfig({ PORT: '' }).port, 3000); // empty string -> fallback
 });
 

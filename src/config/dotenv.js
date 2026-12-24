@@ -5,8 +5,10 @@ import { readFileSync } from 'node:fs';
 // configuration (containers, CI, secret managers) is never overridden.
 
 // Parses .env file content into a plain object. Supports KEY=VALUE lines,
-// blank lines, full-line # comments, `export ` prefixes, and single- or
-// double-quoted values.
+// blank lines, `export ` prefixes, single- or double-quoted values, and #
+// comments on a line of their own or after a value. In an unquoted value a #
+// starts a comment only at its beginning or after a space, so "a#b" is kept
+// whole; quote a value that needs " #" in it.
 export function parseDotEnv(content) {
   const values = {};
   for (const rawLine of String(content).split(/\r?\n/)) {
@@ -14,11 +16,8 @@ export function parseDotEnv(content) {
     if (!line || line.startsWith('#')) continue;
     const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
     if (!match) continue;
-    let value = match[2].trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-      value = value.slice(1, -1);
-    }
-    values[match[1]] = value;
+    const quoted = /^(["'])(.*?)\1\s*(?:#.*)?$/.exec(match[2]);
+    values[match[1]] = quoted ? quoted[2] : match[2].replace(/(^|\s)#.*$/, '').trim();
   }
   return values;
 }

@@ -347,6 +347,26 @@ test('clientIp trusts the Nth-from-last forwarded hop when proxies are configure
   assert.equal(clientIp({ headers: {}, socket: { remoteAddress: '10.0.0.1' } }, 1), '10.0.0.1');
 });
 
+test('clientIp counts an IPv6 network as one client, and a mapped IPv4 address as itself', () => {
+  const direct = (remoteAddress) => clientIp({ headers: {}, socket: { remoteAddress } });
+  const viaProxy = (address) => clientIp({ headers: { 'x-forwarded-for': `198.51.100.1, ${address}` }, socket: { remoteAddress: '10.0.0.1' } }, 1);
+  for (const key of [direct, viaProxy]) {
+    // Everything a single connection can pick from.
+    for (const same of ['2001:db8::1', '2001:db8::2', '2001:DB8:0:0:ffff::', '2001:0db8:0000:0000:1:2:3:4', '2001:db8::1%eth0', '2001:db8::1.2.3.4', '[2001:db8::9]:5123']) {
+      assert.equal(key(same), '2001:db8:0:0::/64', same);
+    }
+    // Another network is another client.
+    assert.equal(key('2001:db8:0:1::1'), '2001:db8:0:1::/64');
+    assert.equal(key('::1'), '0:0:0:0::/64');
+    for (const mapped of ['1.2.3.4', '::ffff:1.2.3.4', '::FFFF:102:304', '0:0:0:0:0:ffff:1.2.3.4', '[::ffff:1.2.3.4]:80', '1.2.3.4:5123']) {
+      assert.equal(key(mapped), '1.2.3.4', mapped);
+    }
+    // IPv4 neighbors stay apart, and what is no address is left alone.
+    assert.notEqual(key('::ffff:1.2.3.5'), key('1.2.3.4'));
+    assert.equal(key('unknown'), 'unknown');
+  }
+});
+
 test('wantsHtml detects browsers and tolerates a missing Accept header', () => {
   assert.equal(wantsHtml({ headers: { accept: 'text/html,*/*' } }), true);
   assert.equal(wantsHtml({ headers: { accept: 'application/json' } }), false);

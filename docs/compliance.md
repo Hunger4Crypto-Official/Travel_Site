@@ -144,7 +144,8 @@ A subsequent production-readiness pass then hardened the operational surface:
   entry, but it keeps only the newest `AUDIT_LOG_MAX_ENTRIES`: ship the file elsewhere if you need more.
 - **Un-spoofable client identity.** Rate-limit keys are derived from the socket address by default;
   `X-Forwarded-For` is trusted only when `TRUST_PROXY_HOPS` is set to the real proxy depth, so a
-  client cannot rotate a forged header to escape a limit.
+  client cannot rotate a forged header to escape a limit. An IPv6 address counts as its /64 network,
+  because one connection controls all of it.
 - **Fail-fast configuration.** In production the server refuses to boot with a missing session or
   offer-signing secret, a short secret, live Stripe without a webhook secret, or a wildcard CORS
   origin while cookie sessions are enabled.

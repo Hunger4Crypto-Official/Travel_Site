@@ -1,5 +1,5 @@
 import { success, error } from '../utils/formatter.js';
-import { authenticate, createRequestContext, responseHeaders } from '../utils/http.js';
+import { addressKey, authenticate, createRequestContext, responseHeaders } from '../utils/http.js';
 import { readJsonBody, readRawBody } from '../utils/requestBody.js';
 import { lockOffer } from '../booking/offerLock.js';
 import { bodyFingerprint, idempotencyKey } from '../utils/idempotencyStore.js';
@@ -769,6 +769,7 @@ function clearCookie(config) {
 // front (TRUST_PROXY_HOPS); we then read the address the outermost trusted proxy
 // observed (the Nth entry from the right). With 0 hops (the default) the header
 // is ignored entirely and the socket address, which a client cannot forge, is used.
+// An IPv6 address counts as its /64 network (see addressKey).
 export function clientIp(req, trustProxyHops = 0) {
   if (trustProxyHops > 0) {
     const hops = String(req.headers['x-forwarded-for'] || '').split(',').map((h) => h.trim()).filter(Boolean);
@@ -776,10 +777,10 @@ export function clientIp(req, trustProxyHops = 0) {
       // Count trustProxyHops back from the right; if more hops are trusted than
       // present, every entry is from a trusted proxy so the leftmost is the client.
       const idx = Math.max(0, hops.length - trustProxyHops);
-      if (hops[idx]) return hops[idx];
+      if (hops[idx]) return addressKey(hops[idx]);
     }
   }
-  return req.socket?.remoteAddress || 'unknown';
+  return addressKey(req.socket?.remoteAddress || 'unknown');
 }
 
 function setHeaders(res, headers) {

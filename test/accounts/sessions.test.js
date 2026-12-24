@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSessionManager } from '../../src/accounts/sessions.js';
+import { createDeviceTokens, createResetTokens, createSessionManager } from '../../src/accounts/sessions.js';
 
 const SECRET = 'test-secret-key';
 
@@ -107,3 +107,16 @@ import { createHmac } from 'node:crypto';
 function createSig(payloadB64) {
   return createHmac('sha256', SECRET).update(payloadB64).digest('base64url');
 }
+
+test('a device token opens no session and sets no password, and ends after a year', () => {
+  let clock = 0;
+  const now = () => clock;
+  const devices = createDeviceTokens({ secret: SECRET, now });
+  const token = devices.issue('user-1');
+  assert.equal(devices.verify(token).userId, 'user-1');
+  assert.equal(createSessionManager({ secret: SECRET, now }).verify(token), null);
+  assert.equal(createResetTokens({ secret: SECRET, now }).verify(token), null);
+  assert.equal(devices.verify(createSessionManager({ secret: SECRET, now }).issue('user-1')), null);
+  clock = 365 * 86400000;
+  assert.equal(devices.verify(token), null);
+});

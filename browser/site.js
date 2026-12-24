@@ -9,7 +9,7 @@ import { loadConfig } from '../src/config/env.js';
 import { createStorage } from '../src/data/storage.js';
 import { AccountService } from '../src/accounts/accountService.js';
 import { MemberData } from '../src/accounts/memberData.js';
-import { createResetTokens, createSessionManager } from '../src/accounts/sessions.js';
+import { createDeviceTokens, createResetTokens, createSessionManager } from '../src/accounts/sessions.js';
 import { createBillingService } from '../src/billing/index.js';
 import { createBookingService } from '../src/booking/index.js';
 import { TravelEngine } from '../src/engine/travelEngine.js';
@@ -69,6 +69,7 @@ export async function openSite({ providers = [new MockProvider({ name: 'the-trav
   const accountService = new AccountService({
     store: storage.accounts,
     sessions: createSessionManager({ secret: sessionSecret }),
+    deviceTokens: createDeviceTokens({ secret: sessionSecret }),
     resetTokens: createResetTokens({ secret: sessionSecret }),
     mailer: email ? { send: async (message) => { sent.push(message); } } : null
   });

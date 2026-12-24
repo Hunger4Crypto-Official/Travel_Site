@@ -58,6 +58,30 @@ test('production refuses to start without durable storage, or with a database it
   assert.doesNotMatch(unreachable.output(), /not-logged/);
 });
 
+test('a browser that signed in before is not locked out by guesses made elsewhere', async () => {
+  const server = await startServer({ LOGIN_FAILURE_LIMIT: '1', COOKIE_SECURE: 'true' });
+  try {
+    const signup = await post(`${server.base}/v1/auth/signup`, credentials);
+    const [session, device] = signup.headers.getSetCookie();
+    assert.match(session, /^tc_session=/);
+    assert.match(device, /^tc_device=[^;]+; HttpOnly; SameSite=Lax; Path=\/v1\/auth; Max-Age=31536000; Secure$/);
+    const login = async (password, cookie = '') => post(`${server.base}/v1/auth/login`, { ...credentials, password }, { cookie });
+    const known = device.split(';')[0];
+    assert.equal((await login('wrong-password')).status, 401);
+    assert.equal((await login(credentials.password)).status, 429);
+    assert.equal((await login(credentials.password, known)).status, 200);
+
+    // Signing out keeps the cookie, deleting the account removes it.
+    const cookie = `${session.split(';')[0]}; ${known}`;
+    const fresh = (await login(credentials.password, cookie)).headers.getSetCookie()[0].split(';')[0];
+    const deleted = await post(`${server.base}/v1/me/delete`, { password: credentials.password }, { cookie: fresh });
+    assert.equal(deleted.status, 200);
+    assert.match(deleted.headers.getSetCookie()[1], /^tc_device=;.*Path=\/v1\/auth; Max-Age=0/);
+  } finally {
+    await server.stop();
+  }
+});
+
 test('the daily limit for new accounts reaches the sign-up route', async () => {
   const server = await startServer({ SIGNUPS_PER_ADDRESS_PER_DAY: '1' });
   try {

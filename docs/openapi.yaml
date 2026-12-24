@@ -471,7 +471,7 @@ paths:
                 password: { type: string, minLength: 8, description: 'At least 8 characters.' }
       responses:
         '201':
-          description: The created member (public shape; never includes the password hash). A tc_session cookie is set.
+          description: The created member (public shape; never includes the password hash). A tc_session and a tc_device cookie are set.
           headers:
             Set-Cookie:
               description: HttpOnly, SameSite=Lax session cookie (Secure in production).
@@ -496,7 +496,7 @@ paths:
                 password: { type: string }
       responses:
         '200':
-          description: The member (public shape). A tc_session cookie is set.
+          description: The member (public shape). A tc_session and a tc_device cookie are set.
           headers:
             Set-Cookie:
               description: HttpOnly, SameSite=Lax session cookie (Secure in production).
@@ -510,7 +510,7 @@ paths:
       summary: End the current session (clears the session cookie).
       responses:
         '200':
-          description: Signed out; the tc_session cookie is cleared.
+          description: Signed out; the tc_session cookie is cleared. tc_device stays.
         '404': { description: Accounts are not enabled on this deployment. }
   /v1/me:
     get:
@@ -554,7 +554,7 @@ paths:
                 token: { type: string }
                 password: { type: string, minLength: 8 }
       responses:
-        '200': { description: The member. A tc_session cookie is set. }
+        '200': { description: The member. A tc_session and a tc_device cookie are set. }
         '400': { description: 'Weak password, or the link has expired or was already used.' }
         '429': { description: Too many requests from this address. }
   /v1/me/export:

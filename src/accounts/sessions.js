@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const DEFAULT_TTL_MS = 604800000;
 const RESET_TTL_MS = 30 * 60 * 1000;
+export const DEVICE_TTL_MS = 365 * 86400000;
 
 // Stateless, HMAC-signed session tokens. A token is `payloadB64.sigB64`; the
 // payload carries the user id and an absolute expiry. Verification is fully
@@ -62,7 +63,18 @@ export function createSessionManager({ secret, ttlMs = DEFAULT_TTL_MS, now = () 
 // generation, which a reset raises: each link works once, and only while no newer
 // reset or sign-out has happened.
 export function createResetTokens({ secret, now }) {
-  return createSessionManager({ secret: createHmac('sha256', secret).update('password-reset').digest('hex'), ttlMs: RESET_TTL_MS, now });
+  return createSessionManager({ secret: purposeKey(secret, 'password-reset'), ttlMs: RESET_TTL_MS, now });
+}
+
+// Tokens for browsers that have signed in to an account. They open nothing: such a
+// browser only gets password attempts of its own (see AccountService.login). They
+// outlive sign-out and a new password, because that is when they are needed.
+export function createDeviceTokens({ secret, now }) {
+  return createSessionManager({ secret: purposeKey(secret, 'known-device'), ttlMs: DEVICE_TTL_MS, now });
+}
+
+function purposeKey(secret, purpose) {
+  return createHmac('sha256', secret).update(purpose).digest('hex');
 }
 
 function base64url(str) {

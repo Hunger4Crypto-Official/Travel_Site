@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AccountStore } from '../../src/accounts/accountStore.js';
 import { KeyedRateLimiter } from '../../src/utils/rateLimit.js';
+import { createDeviceTokens } from '../../src/accounts/sessions.js';
 import { AccountService, publicUser } from '../../src/accounts/accountService.js';
 
 // Deterministic fake session manager: the token encodes the user id and the
@@ -165,4 +166,21 @@ test('guesses at the sign-in page do not keep a signed-in member from confirming
   assert.equal(await signIn('correct-horse'), 429, 'confirming gives the sign-in page nothing back');
   // Guessing with a stolen session is limited just the same.
   assert.deepEqual([await confirm('wrong-one'), await confirm('wrong-two'), await confirm('wrong-three')], [403, 403, 429]);
+});
+
+test('a browser that signed in before can still sign in while others use up the attempts', async () => {
+  const loginLimiter = new KeyedRateLimiter({ capacity: 2, refillPerMinute: 0 });
+  const service = new AccountService({ store: new AccountStore(), sessions: fakeSessions(), loginLimiter, deviceTokens: createDeviceTokens({ secret: 'device-test-secret' }) });
+  const { deviceToken } = await service.signup({ email: 'a@x.com', password: 'correct-horse' });
+  const { deviceToken: elsewhere } = await service.signup({ email: 'b@x.com', password: 'correct-horse' });
+  const signIn = (password, device, email = 'a@x.com') => service.login({ email, password }, { device }).then(() => 200, (err) => err.statusCode);
+
+  assert.deepEqual([await signIn('wrong-one'), await signIn('wrong-two'), await signIn('correct-horse')], [401, 401, 429]);
+  assert.equal(await signIn('correct-horse', deviceToken), 200);
+  // Only a genuine token for this very account helps.
+  for (const device of [elsewhere, `${deviceToken}x`, 'device', 'tok:u1:0', null]) assert.equal(await signIn('correct-horse', device), 429, String(device));
+  // Guessing with it is limited too, and leaves the other limit as it is.
+  assert.deepEqual([await signIn('wrong-one', deviceToken), await signIn('wrong-two', deviceToken), await signIn('correct-horse', deviceToken)], [401, 401, 429]);
+  assert.equal(await signIn('correct-horse'), 429);
+  assert.equal(await signIn('correct-horse', elsewhere, 'b@x.com'), 200);
 });

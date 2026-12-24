@@ -119,3 +119,9 @@ test('the guides name only settings, scripts, and files that exist', () => {
     for (const [, path] of text.matchAll(/`((?:src|docs|public|scripts|test|browser)\/[\w./-]+\.\w+)`/g)) read(path);
   }
 });
+
+test('the privacy notice names every cookie', () => {
+  const cookies = [...read('src/routes/router.js').matchAll(/_COOKIE = '(\w+)'/g)].map((match) => match[1]);
+  assert.equal(cookies.length, 2);
+  for (const cookie of cookies) assert.ok(read('public/privacy.html').includes(`<code>${cookie}</code>`), cookie);
+});

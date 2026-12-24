@@ -16,7 +16,7 @@ const DECOY_HASH = await hashPassword('decoy-account-benchmark-value');
 // Public results never carry the password hash: publicUser() is the only shape
 // that leaves this service toward a response.
 export class AccountService {
-  constructor({ store, sessions, loginLimiter = null, resetTokens = null, resetLimiter = null, mailer = null, appUrl = null, contactEmail = null, logger = null }) {
+  constructor({ store, sessions, loginLimiter = null, deviceTokens = null, resetTokens = null, resetLimiter = null, mailer = null, appUrl = null, contactEmail = null, logger = null }) {
     this.store = store;
     this.sessions = sessions;
     // Password reset by email. Without all three of these it is refused, see
@@ -30,20 +30,39 @@ export class AccountService {
     // Counts wrong passwords per email address, whichever addresses they come
     // from. The per-IP limit in the router cannot see a distributed attempt.
     this.loginLimiter = loginLimiter;
+    // Marks browsers that have signed in before, see login().
+    this.deviceTokens = deviceTokens;
   }
 
   async signup(input = {}) {
     const email = normalizeEmail(input.email);
     const passwordHash = await hashPassword(input.password);
     const user = await this.store.create({ email, passwordHash, tier: defaultTierId(), role: 'member' });
-    return { user: publicUser(user), token: this.sessions.issue(user.id, user.tokenGeneration) };
+    return this.signedIn(user);
   }
 
-  async login(input = {}) {
+  // `device` is the deviceToken of an earlier sign-in with the same browser. For
+  // that account it has attempts of its own, so guesses made elsewhere cannot keep
+  // the member out of a browser they use.
+  async login(input = {}, { device = null } = {}) {
     const email = normalizeEmail(input.email);
-    const user = await this.checkPassword(email, input.password);
+    const user = await this.checkPassword(email, input.password, await this.isKnownDevice(device, email) ? `device:${device}` : email);
     if (!user) throw unauthorized('Invalid email or password');
-    return { user: publicUser(user), token: this.sessions.issue(user.id, user.tokenGeneration) };
+    return this.signedIn(user);
+  }
+
+  async isKnownDevice(device, email) {
+    const claim = this.deviceTokens?.verify(device) ?? null;
+    return claim !== null && (await this.store.findByEmail(email))?.id === claim.userId;
+  }
+
+  // What every way of signing in returns.
+  signedIn(user) {
+    return {
+      user: publicUser(user),
+      token: this.sessions.issue(user.id, user.tokenGeneration),
+      deviceToken: this.deviceTokens?.issue(user.id) ?? null
+    };
   }
 
   // For steps that a signed-in member has to confirm.
@@ -60,8 +79,9 @@ export class AccountService {
   //
   // The limit is a tradeoff. Counting per account stops guesses that come from
   // many addresses, but it also lets anybody who knows an email address use up the
-  // attempts, and then the right password has to wait as well. A password reset
-  // gives the attempts back. See LOGIN_FAILURE_LIMIT in .env.example.
+  // attempts, and then the right password has to wait as well in a browser that
+  // never signed in before. A password reset gives the attempts back. See
+  // LOGIN_FAILURE_LIMIT in .env.example.
   async checkPassword(email, password, limitKey = email) {
     // Taken before the password is checked, so parallel guesses all count, and
     // given back on success. An unknown address is limited just the same, so the
@@ -119,7 +139,7 @@ export class AccountService {
       tokenGeneration: (user.tokenGeneration ?? 0) + 1
     });
     this.loginLimiter?.reset(user.email);
-    return { user: publicUser(updated), token: this.sessions.issue(updated.id, updated.tokenGeneration) };
+    return this.signedIn(updated);
   }
 
   // Resolve a raw session token to the full internal user record (carries the

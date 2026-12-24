@@ -104,7 +104,8 @@ set of real issues before any keys were deployed:
   configured and the signature verifies, closing an unauthenticated tier-downgrade.
 - **Rate limiting.** Signup/login are limited per IP (brute-force / event-loop-DoS guard), new
   accounts also per IP and day,
-  wrong passwords are limited per account whatever address they come from, and the
+  wrong passwords are limited per account whatever address they come from (a browser that has signed
+  in to the account before has a limit of its own, so guesses elsewhere cannot lock it out), and the
   write/AI routes per principal, and the concierge and holidays routes per IP; all return `429` with
   `Retry-After`.
 - **No anonymous PII sharing.** Orders (passenger names, contact) require an authenticated caller;
@@ -196,6 +197,7 @@ whenever something new is stored about a person.
 | Price watches: search, target, webhook URL, push address | `price_watches` table or `ALERTS_FILE` | 28 days after the watch ended (after the day of travel, or 90 days without a date), removal, or account deletion |
 | Audit log: member id, action, time (no name or email) | `AUDIT_LOG_FILE` | The newest `AUDIT_LOG_MAX_ENTRIES` are kept, also after account deletion |
 | Trip briefings | The member's own browser | Sign-out |
+| `tc_device` cookie: member id, signed. Gives a browser that signed in before its own password attempts, and nothing else | The member's own browser, sent to `/v1/auth` only | A year after the last sign-in, or account deletion in that browser |
 
 - **Access and deletion** are self-service under Account: `GET /v1/me/export` and `POST /v1/me/delete`,
   which asks for the password and ends a paid membership first.

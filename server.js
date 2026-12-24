@@ -20,7 +20,7 @@ import { createMailer } from './src/utils/mailer.js';
 import { createPushSender } from './src/utils/webPush.js';
 import { AccountService } from './src/accounts/accountService.js';
 import { MemberData } from './src/accounts/memberData.js';
-import { createResetTokens, createSessionManager } from './src/accounts/sessions.js';
+import { createDeviceTokens, createResetTokens, createSessionManager } from './src/accounts/sessions.js';
 import { createBookingService } from './src/booking/index.js';
 import { createBillingService } from './src/billing/index.js';
 import { createLoyaltyService } from './src/loyalty/index.js';
@@ -95,6 +95,7 @@ if (accountStore) {
     store: accountStore,
     sessions,
     loginLimiter,
+    deviceTokens: createDeviceTokens({ secret: sessionSecret }),
     resetTokens: createResetTokens({ secret: sessionSecret }),
     // Each address gets a few reset emails, however many are asked for.
     resetLimiter: new KeyedRateLimiter({ capacity: 3, refillPerMinute: 1 / 20, maxKeys: 50000 }),

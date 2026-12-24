@@ -7,9 +7,11 @@ import { toPrometheus } from '../observability/prometheus.js';
 import { CATEGORIES as PLACE_CATEGORIES } from '../enrichment/places.js';
 import { isIsoDate } from '../engine/queryValidation.js';
 import { cityOfAirport } from '../utils/geo.js';
+import { DEVICE_TTL_MS } from '../accounts/sessions.js';
 
 const SOURCE = 'the-travel-club';
 const SESSION_COOKIE = 'tc_session';
+const DEVICE_COOKIE = 'tc_device';
 const MAX_IDEMPOTENCY_KEY_LENGTH = 200;
 // Longer than any supplier call: a keyed request still open after this was cut
 // off, for example by a restart, and will never report back.
@@ -313,7 +315,7 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
         }
         const removed = await memberData.delete(user, (await readJsonBody(req)).password);
         audit({ actor: user.id, action: 'account.delete' });
-        res.setHeader('Set-Cookie', clearCookie(config));
+        res.setHeader('Set-Cookie', [clearCookie(config), deviceCookie('', config)]);
         return ok(200, removed);
       }
       const body = await readJsonBody(req);
@@ -325,12 +327,12 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
       }[pathname];
       const address = clientIp(req, config.trustProxyHops);
       if (act === 'signup' && throttled(signupLimiter, address, 'Too many accounts were created from your network today. Please try again later.')) return;
-      const result = await accountService[act](body).catch((err) => {
+      const result = await accountService[act](body, { device: readCookie(req, DEVICE_COOKIE) }).catch((err) => {
         // Only accounts that were created count, not typing errors.
         if (act === 'signup') signupLimiter?.refund(address);
         throw err;
       });
-      res.setHeader('Set-Cookie', sessionCookie(result.token, config));
+      res.setHeader('Set-Cookie', [sessionCookie(result.token, config), ...(result.deviceToken ? [deviceCookie(result.deviceToken, config)] : [])]);
       audit({ actor: result.user.id, action });
       return ok(pathname === '/v1/auth/signup' ? 201 : 200, { user: result.user }, { principal: `user:${result.user.id}` });
     } catch (err) {
@@ -768,6 +770,14 @@ export function readCookie(req, name) {
 
 function sessionCookie(token, config) {
   const parts = [`${SESSION_COOKIE}=${token}`, 'HttpOnly', 'SameSite=Lax', 'Path=/', `Max-Age=${Math.floor(config.sessionTtlMs / 1000)}`];
+  if (config.cookieSecure) parts.push('Secure');
+  return parts.join('; ');
+}
+
+// Tells that this browser has signed in to an account before. Sent only to the
+// sign-in routes, and removed when the token is empty.
+function deviceCookie(token, config) {
+  const parts = [`${DEVICE_COOKIE}=${token}`, 'HttpOnly', 'SameSite=Lax', 'Path=/v1/auth', `Max-Age=${token ? DEVICE_TTL_MS / 1000 : 0}`];
   if (config.cookieSecure) parts.push('Secure');
   return parts.join('; ');
 }

@@ -249,7 +249,9 @@ money-handling service needs:
   to the real reverse-proxy depth, so the socket address (which a client cannot forge) is the key.
 - **Two sign-in limits.** One per client address, and one per account (`LOGIN_FAILURE_LIMIT` wrong
   passwords, then one try per minute) that holds even when guesses come from many addresses.
-  `.env.example` describes what that costs a member whose address is being guessed at.
+  A browser that has signed in to the account before (`tc_device` cookie) has attempts of its own, so
+  guesses made elsewhere cannot keep the member out of it. `.env.example` describes what the limit
+  still costs in a new browser.
 - **Fail-fast config.** In production the server refuses to boot without a session/offer secret, with
   a too-short secret, with live Stripe but no webhook secret, or with wildcard CORS plus cookies.
 - **One alert sweep.** Set `ALERTS_SWEEP_LEADER=false` on every instance but one, so that scaled

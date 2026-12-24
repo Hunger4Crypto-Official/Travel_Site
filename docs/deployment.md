@@ -31,7 +31,7 @@ which invalidates sessions and in-flight offers on every restart.
 | `OUTBOUND_USER_AGENT` | How requests to outside sources identify this deployment. Set it to a name and a contact address you read. |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Browser notifications for price watches. Create the pair once with `npm run vapid:keys`. Without them, reached targets only show in the app. |
 | `API_KEYS` | Comma-separated consumer/ops API keys. They close `/ready` and `/metrics`, and in production also search for visitors who are not signed in. For a public search, leave this unset and block `/ready`, `/metrics`, and `/admin` at the proxy. |
-| `ALLOWED_ORIGINS` | Explicit CORS allowlist. Use concrete origins (`https://app.example.com`), never `*`. |
+| `ALLOWED_ORIGINS` | Other origins that may call the API from a browser, and the public address of the app if the proxy changes the `Host` header (section 3). Use concrete origins (`https://app.example.com`), never `*`. |
 | `TRUST_PROXY_HOPS` | Number of trusted proxy hops in front of the app. Controls how X-Forwarded-For is interpreted for client IP. |
 
 Provider keys (RapidAPI, Travelpayouts, etc.) are optional and only enable the
@@ -63,6 +63,9 @@ Per-IP rate limits and abuse controls depend on the real client IP.
   client address so a client cannot spoof it and bypass per-IP limits.
 - Set `TRUST_PROXY_HOPS` to match exactly how many trusted proxies sit in
   front of the app. Too high lets clients spoof; too low reads the wrong IP.
+- Keep the `Host` header that the browser sent (nginx: `proxy_set_header Host $http_host;`, which is not
+  its default), or list the public address in `ALLOWED_ORIGINS`. A POST or DELETE whose `Origin`
+  matches neither is refused with 403, so nobody could sign in.
 - Never expose the app port directly to the public internet; only the trusted
   proxy should reach it. The compose file publishes it on `127.0.0.1` and trusts
   no proxy by default. When you put a proxy on that host, set

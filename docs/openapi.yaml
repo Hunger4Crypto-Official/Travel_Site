@@ -2,7 +2,10 @@ openapi: 3.1.0
 info:
   title: THE Travel Club API
   version: 1.0.0
-  description: Enterprise contract for Travel Happier Everywhere aggregation endpoints.
+  description: >-
+    Enterprise contract for Travel Happier Everywhere aggregation endpoints.
+    A POST or DELETE with an Origin header is answered with 403 unless that
+    origin is the server itself or listed in ALLOWED_ORIGINS.
 servers:
   - url: /
     description: Same origin as the API host.

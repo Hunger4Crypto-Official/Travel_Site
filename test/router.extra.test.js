@@ -519,7 +519,7 @@ test('originAllowed permits same-origin, allow-listed, and header-less requests'
   assert.equal(originAllowed(mk('https://x'), {}), false); // no allowedOrigins, not same-origin
 });
 
-test('a cross-origin mutating request carrying a session cookie is blocked (CSRF guard)', async () => {
+test('a cross-origin mutating request is blocked, with or without a session cookie (CSRF guard)', async () => {
   const cfg = { allowedOrigins: ['https://good.example'], requireApiKey: false, apiKeys: [] };
   await withServer(cfg, fakeEngine(), async (base) => {
     const u = new URL(base);
@@ -531,8 +531,12 @@ test('a cross-origin mutating request carrying a session cookie is blocked (CSRF
     assert.equal(await post({ cookie: 'tc_session=x', origin: 'https://evil.example' }), 403);
     // Session cookie + allow-listed origin -> passes the CSRF guard.
     assert.notEqual(await post({ cookie: 'tc_session=x', origin: 'https://good.example' }), 403);
-    // No session cookie -> guard does not apply, even cross-origin.
-    assert.notEqual(await post({ origin: 'https://evil.example' }), 403);
+    // No session cookie -> blocked just the same: the browser leaves it out of a
+    // cross-site form, which could still sign the visitor in or out.
+    assert.equal(await post({ origin: 'https://evil.example' }), 403);
+    assert.equal(await post({ origin: 'null' }), 403);
+    // Not a browser (scripts, webhooks) -> no Origin header, passes.
+    assert.notEqual(await post({}), 403);
   });
 });
 

@@ -201,3 +201,35 @@ test('the service index and 404 route list advertise the auth endpoints', async 
     assert.ok(notFound.error.details.availableRoutes.includes('/v1/me'));
   });
 });
+
+test('another site can neither sign a visitor in nor out', async () => {
+  const accountService = makeAccountService();
+  await withServer({ config: { ...baseConfig, allowedOrigins: ['https://club.example'] }, accountService }, async (base) => {
+    const { token } = await signup(base, 'visitor@example.com');
+    // What a plain HTML form on another site can send: no preflight, no cookie.
+    const post = (path, body, headers) => fetch(`${base}/v1/auth/${path}`, {
+      method: 'POST', headers: { 'content-type': 'text/plain', ...headers }, body: JSON.stringify(body)
+    });
+    const member = { email: 'visitor@example.com', password: 'correct-horse' };
+    const requests = [
+      ['signup', { email: 'other@example.com', password: 'correct-horse' }],
+      ['login', member],
+      ['reset', { token: 'x', password: 'correct-horse' }],
+      ['reset-request', { email: member.email }],
+      ['logout', {}]
+    ];
+    for (const [path, body] of requests) {
+      const res = await post(path, body, { origin: 'https://elsewhere.example' });
+      assert.equal(res.status, 403, path);
+      assert.equal(res.headers.get('set-cookie'), null, path);
+    }
+    // The member is still signed in, and nobody was signed up.
+    assert.equal((await fetch(`${base}/v1/me`, { headers: { cookie: `tc_session=${token}` } })).status, 200);
+    assert.equal(await accountService.store.findByEmail('other@example.com'), null);
+
+    // The site's own pages, an allowed origin, and scripts sign in as before.
+    for (const headers of [{ origin: base }, { origin: 'https://club.example' }, {}]) {
+      assert.equal((await post('login', member, headers)).status, 200, JSON.stringify(headers));
+    }
+  });
+});

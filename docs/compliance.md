@@ -122,8 +122,9 @@ A follow-up pass then closed the remaining residuals:
 - **Non-blocking password hashing.** `scrypt` now runs asynchronously on the libuv thread pool, so a
   burst of signups/logins cannot pin the event loop (rate limiting is the first line; this is the
   second).
-- **CSRF defense-in-depth.** A cross-origin mutating request that carries a session cookie is
-  rejected (Origin allow-list / same-origin check), on top of the `SameSite=Lax` cookie.
+- **CSRF defense-in-depth.** Every cross-origin mutating request is rejected (Origin allow-list /
+  same-origin check), on top of the `SameSite=Lax` cookie. It does not depend on a session cookie, so
+  another site cannot sign a visitor in to an account of its choice, or out.
 - **Sandbox tier lockout.** In production neither the sandbox gateway nor a Stripe test key can grant a
   paid tier (`503`), and with any Stripe key a tier follows only from a paid subscription.
 

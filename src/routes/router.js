@@ -226,10 +226,11 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
   // Rate-limit key: the signed-in user when present, else the client IP.
   const rlKey = identity ? `user:${identity.user.id}` : clientIp(req, config.trustProxyHops);
 
-  // CSRF defense-in-depth: reject a cross-origin mutating request that carries a
-  // session cookie. SameSite=Lax already blocks this in browsers; this is a
-  // second gate. Requests with no Origin header (API clients) are unaffected.
-  if ((req.method === 'POST' || req.method === 'DELETE') && readCookie(req, SESSION_COOKIE) && !originAllowed(req, config)) {
+  // Reject every mutating request from another site, with or without a session:
+  // SameSite=Lax keeps the cookie off such a request, but it does not keep the
+  // answer of a sign-in from putting a visitor into somebody else's account.
+  // Requests with no Origin header (API clients, webhooks) are unaffected.
+  if ((req.method === 'POST' || req.method === 'DELETE') && !originAllowed(req, config)) {
     return fail(403, 'Cross-origin request blocked');
   }
 
@@ -725,9 +726,9 @@ export function wantsHtml(req) {
   return String(req.headers.accept || '').includes('text/html');
 }
 
-// True when a cookie-authenticated mutating request is same-origin or from an
-// allowed origin. No Origin header (non-browser clients) is treated as allowed;
-// SameSite=Lax is the primary browser defense.
+// True when a mutating request is same-origin or from an allowed origin. Browsers
+// send Origin with every POST and DELETE, so a request without one comes from
+// another kind of client and is let through.
 export function originAllowed(req, config) {
   const origin = req.headers.origin;
   if (!origin) return true;

@@ -50,6 +50,16 @@ services:
       SKYSCRAPPER_RAPIDAPI_KEY: ${SKYSCRAPPER_RAPIDAPI_KEY:-}
       BOOKINGCOM_RAPIDAPI_KEY: ${BOOKINGCOM_RAPIDAPI_KEY:-}
       CARRENTAL_RAPIDAPI_KEY: ${CARRENTAL_RAPIDAPI_KEY:-}
+      # What traffic may spend: searches per source and day, the part of that for one
+      # client, and requests per client.
+      PROVIDER_DAILY_SEARCH_LIMIT: ${PROVIDER_DAILY_SEARCH_LIMIT:-}
+      PROVIDER_DAILY_CLIENT_PERCENT: ${PROVIDER_DAILY_CLIENT_PERCENT:-}
+      RATE_LIMIT_CAPACITY: ${RATE_LIMIT_CAPACITY:-}
+      RATE_LIMIT_REFILL_PER_MINUTE: ${RATE_LIMIT_REFILL_PER_MINUTE:-}
+      AUTH_RATE_LIMIT_CAPACITY: ${AUTH_RATE_LIMIT_CAPACITY:-}
+      LOGIN_FAILURE_LIMIT: ${LOGIN_FAILURE_LIMIT:-}
+      WRITE_RATE_LIMIT_CAPACITY: ${WRITE_RATE_LIMIT_CAPACITY:-}
+      ENRICHMENT_RATE_LIMIT_CAPACITY: ${ENRICHMENT_RATE_LIMIT_CAPACITY:-}
       # Partner id for Booking.com and Skyscanner links: without it they earn nothing.
       DEMO_AFFILIATE_ID: ${DEMO_AFFILIATE_ID:-}
       # One currency for all prices, so that offers can be compared.

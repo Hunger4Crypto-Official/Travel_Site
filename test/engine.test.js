@@ -620,6 +620,37 @@ test('a metered provider stops at its daily limit and says so', async () => {
   assert.equal(over.offers.length, 3); // free sources keep answering
 });
 
+test('one client cannot use up a metered provider for everybody', async () => {
+  const metered = countingProvider({ metered: true });
+  const engine = new TravelEngine({ providers: [metered, new MockProvider({ name: 'demo' })], budget: new ProviderBudget({ limitPerDay: 20, clientPercent: 10 }) });
+  const statusFor = async (to, caller) => (await engine.search('flights', { from: 'LAX', to }, caller)).providers.find((provider) => provider.provider === 'counted').error ?? 'ok';
+  const greedy = { clientKey: '192.0.2.1', address: '192.0.2.1', visitor: true };
+  const other = { clientKey: '192.0.2.2', address: '192.0.2.2', visitor: true };
+
+  assert.deepEqual([await statusFor('SFO', greedy), await statusFor('SEA', greedy), await statusFor('BOS', greedy)], ['ok', 'ok', 'daily_limit']);
+  assert.equal(metered.calls, 2);
+  // What it already searched is still answered from the cache.
+  assert.equal(await statusFor('SFO', greedy), 'ok');
+  // The answer without the provider is not handed to somebody who may use it, and
+  // then the full one serves both.
+  assert.equal(await statusFor('BOS', other), 'ok');
+  assert.equal(await statusFor('BOS', greedy), 'ok');
+  assert.equal(metered.calls, 3);
+
+  // A new account on the same address does not get a new part.
+  assert.equal(await statusFor('DEN', { clientKey: 'user:1', address: '192.0.2.1' }), 'daily_limit');
+  assert.equal(await statusFor('DEN', { clientKey: 'user:1', address: '192.0.2.3' }), 'ok');
+});
+
+test('searches that arrive together do not share the answer of a client that is over its part', async () => {
+  const metered = countingProvider({ metered: true });
+  const engine = new TravelEngine({ providers: [metered, new MockProvider({ name: 'demo' })], budget: new ProviderBudget({ limitPerDay: 20, clientPercent: 5 }) });
+  const search = (to, clientKey) => engine.search('flights', { from: 'LAX', to }, { clientKey, visitor: true });
+  const results = await Promise.all([search('SFO', 'a'), search('SEA', 'a'), search('SEA', 'b'), search('SEA', 'c')]);
+  assert.deepEqual(results.map((result) => result.providers.some((provider) => provider.error === 'daily_limit')), [false, true, false, false]);
+  assert.equal(metered.calls, 2);
+});
+
 test('flexibleSearch reports when no date in the window has a priced offer', async () => {
   const engine = new TravelEngine({ providers: [new AirportInfoProvider()], cache: new MemoryCache({ maxEntries: 0 }) });
   const result = await engine.flexibleSearch('flights', { from: 'LAX', to: 'JFK', date: isoIn(15) }, {}, { flexDays: 2 });

@@ -397,6 +397,28 @@ test('an X-Forwarded-For header is ignored without a trusted proxy', async () =>
   });
 });
 
+test('a search says whose part of the daily provider limits it uses', async () => {
+  const seen = [];
+  const record = async (...args) => { seen.push(args[2]); return { offers: [], calendar: [] }; };
+  const engine = fakeEngine({ search: record, flexibleSearch: record });
+  const accountService = { identify: async (token) => (token ? { user: { id: 'u1', tier: 'free' } } : null) };
+  const server = createServer((req, res) => handleRequest(req, res, { engine, brand, logger, accountService, config: { ...keyConfig, requireApiKey: req.url.includes('BOS'), trustProxyHops: 1 } }));
+  server.listen(0); await once(server, 'listening');
+  try {
+    const get = async (path, headers) => assert.equal((await fetch(`http://127.0.0.1:${server.address().port}${path}`, { headers: { 'x-forwarded-for': '2001:db8::7', ...headers } })).status, 200);
+    const network = '2001:db8:0:0::/64';
+    await get('/v1/flights/search?from=LAX&to=JFK');
+    await get('/v1/flights/calendar?from=LAX&to=JFK', { cookie: 'tc_session=x' });
+    await get('/v1/flights/search?from=LAX&to=BOS', { 'x-api-key': 'client-key' });
+    assert.deepEqual(seen.slice(0, 2), [
+      { clientKey: network, address: network, visitor: true },
+      { clientKey: 'user:u1', address: network, visitor: false }
+    ]);
+    assert.match(seen[2].clientKey, /^api-key:/);
+    assert.deepEqual([seen[2].address, seen[2].visitor], [null, false]);
+  } finally { server.close(); await once(server, 'close'); }
+});
+
 test('the root index advertises always-valid future example dates', async () => {
   await withServer(openConfig, fakeEngine(), async (base) => {
     const body = await (await fetch(`${base}/`)).json();

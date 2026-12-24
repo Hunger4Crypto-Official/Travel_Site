@@ -344,6 +344,29 @@ test('ProviderBudget counts per provider and UTC day, and keeps half back from b
   assert.equal(unlimited.take('a') && unlimited.allowsBackground('a'), true);
 });
 
+test('ProviderBudget gives each client a part of the day, and keeps some back from visitors', () => {
+  let clock = 0;
+  const budget = new ProviderBudget({ limitPerDay: 40, clientPercent: 10, now: () => clock });
+  const takeAll = (caller) => { let taken = 0; while (budget.take('a', caller)) taken += 1; return taken; };
+  assert.equal(takeAll({ clients: ['ip1'], visitor: true }), 4);
+  assert.equal(budget.take('b', { clients: ['ip1'], visitor: true }), true); // counted per provider
+  // Another account on a used-up address gets nothing, and one that is over its own
+  // part cannot move to another address.
+  assert.equal(takeAll({ clients: ['user:1', 'ip1'] }), 0);
+  assert.equal(takeAll({ clients: ['user:1', 'ip2'] }), 4);
+  assert.equal(takeAll({ clients: ['user:1', 'ip3'] }), 0);
+  // However many visitors come, a quarter is left for members.
+  for (let i = 10; i < 30; i += 1) takeAll({ clients: [`ip${i}`], visitor: true });
+  assert.equal(budget.usedToday('a'), 30);
+  assert.equal(takeAll({ clients: ['user:2', 'ip40'] }), 4);
+  assert.equal(takeAll(), 6); // the total holds for everybody
+  clock = 86400000;
+  assert.equal(takeAll({ clients: ['ip1'], visitor: true }), 4);
+
+  // A small limit still lets everybody search once.
+  assert.equal(new ProviderBudget({ limitPerDay: 3, clientPercent: 10 }).take('a', { clients: ['x'], visitor: true }), true);
+});
+
 test('retryAfterSeconds covers the number of tokens asked for', () => {
   assert.equal(new KeyedRateLimiter({ refillPerMinute: 120 }).retryAfterSeconds(14), 7);
   assert.equal(new TokenBucketRateLimiter({ refillPerMinute: 60 }).retryAfterSeconds(3), 3);

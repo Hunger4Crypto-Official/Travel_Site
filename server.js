@@ -122,7 +122,7 @@ const engine = new TravelEngine({
   limiter: new KeyedRateLimiter({ capacity: config.rateLimitCapacity, refillPerMinute: config.rateLimitRefillPerMinute }),
   metrics: new MetricsRegistry(),
   circuitBreaker: new ProviderCircuitBreaker({ failureThreshold: config.providerFailureThreshold, cooldownMs: config.providerCooldownMs }),
-  budget: new ProviderBudget({ limitPerDay: config.providerDailySearchLimit }),
+  budget: new ProviderBudget({ limitPerDay: config.providerDailySearchLimit, clientPercent: config.providerDailyClientPercent }),
   maxQueryLength: config.maxQueryLength,
   currencyConverter,
   baseCurrency: config.currencyConversionEnabled ? config.baseCurrency : null,

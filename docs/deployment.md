@@ -31,6 +31,7 @@ which invalidates sessions and in-flight offers on every restart.
 | `OUTBOUND_USER_AGENT` | How requests to outside sources identify this deployment. Set it to a name and a contact address you read. |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Browser notifications for price watches. Create the pair once with `npm run vapid:keys`. Without them, reached targets only show in the app. |
 | `API_KEYS` | Comma-separated consumer/ops API keys. They close `/ready` and `/metrics`, and in production also search for visitors who are not signed in. For a public search, leave this unset and block `/ready`, `/metrics`, and `/admin` at the proxy. |
+| `PROVIDER_DAILY_SEARCH_LIMIT` / `PROVIDER_DAILY_CLIENT_PERCENT` | Searches each key-based source may answer per day, and the percentage of them one client may use. Defaults 1000 and 10. Set the first below the quota of your plan. |
 | `ALLOWED_ORIGINS` | Other origins that may call the API from a browser, and the public address of the app if the proxy changes the `Host` header (section 3). Use concrete origins (`https://app.example.com`), never `*`. |
 | `TRUST_PROXY_HOPS` | Number of trusted proxy hops in front of the app. Controls how X-Forwarded-For is interpreted for client IP. |
 
@@ -69,7 +70,8 @@ Per-IP rate limits and abuse controls depend on the real client IP.
 - Never expose the app port directly to the public internet; only the trusted
   proxy should reach it. The compose file publishes it on `127.0.0.1` and trusts
   no proxy by default. When you put a proxy on that host, set
-  `TRUST_PROXY_HOPS=1`, or all visitors share one rate limit.
+  `TRUST_PROXY_HOPS=1`, or all visitors share one rate limit and one client's part of the daily
+  provider searches (`PROVIDER_DAILY_CLIENT_PERCENT`).
 - An existing compose deployment that relied on the old default database
   password must set `POSTGRES_PASSWORD=travel` to keep reading its volume, then
   change it with `ALTER USER`.

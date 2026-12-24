@@ -29,7 +29,8 @@ cross-provider de-duplication, and contract tests for every provider mapping.
 - Use `/ready` for readiness probes and provider diagnostics.
 - Use `/metrics` for in-process counters and timing snapshots until an OpenTelemetry exporter is added.
 - Set `PROVIDER_DAILY_SEARCH_LIMIT` (default 1000 searches per key-based provider and UTC day, `0` for
-  none) below the quota of your plan. It is counted per instance and restarts with the process.
+  none) below the quota of your plan. One client gets `PROVIDER_DAILY_CLIENT_PERCENT` of it (default 10), and
+  a quarter is kept for members and API keys. It is counted per instance and restarts with the process.
 - Tune `PROVIDER_TIMEOUT_MS`, `PROVIDER_FAILURE_THRESHOLD`, and `PROVIDER_COOLDOWN_MS` per provider SLA.
 - Run one instance. Caches, rate limits, provider budgets, and price history are per instance; sharing
   them is not built. Section 4 of `docs/deployment.md` says what to do if you run more.

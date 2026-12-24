@@ -556,10 +556,18 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
     }
 
     // Rate-limit per authenticated principal when available, else per client IP.
-    const clientKey = principal && principal !== 'anonymous' ? principal : clientIp(req, config.trustProxyHops);
+    // Daily provider limits also count a member's address, or every new account
+    // would come with an allowance of its own. An API key stands for itself.
+    const address = clientIp(req, config.trustProxyHops);
+    const visitor = principal === 'anonymous';
+    const caller = {
+      clientKey: visitor ? address : principal,
+      address: principal.startsWith('api-key:') ? null : address,
+      visitor
+    };
 
     if (pathname === '/v1/flights/calendar') {
-      const calendar = await engine.flexibleSearch('flights', query, { clientKey }, { flexDays: query.flex });
+      const calendar = await engine.flexibleSearch('flights', query, caller, { flexDays: query.flex });
       return ok(200, calendar, { principal });
     }
 
@@ -568,7 +576,7 @@ async function routeRequest(req, res, { engine, brand, logger, config, openapiSp
       return fail(404, 'Route not found', { path: pathname, availableRoutes: advertisedRoutes });
     }
 
-    const data = await engine.search(type, query, { clientKey });
+    const data = await engine.search(type, query, caller);
     // Airports are searched by code; the destination briefing needs the city.
     if (type === 'flights') data.destinationCity = cityOfAirport(query.to);
     // Sign each offer so it can be booked without the client tampering with its

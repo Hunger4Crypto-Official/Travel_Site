@@ -30,15 +30,14 @@ export class MemoryCache {
   }
 
   // The cached value, or the result of load(). Callers that ask for a key while
-  // it is loading share that one call. A failed load is not remembered.
+  // it is loading share that one call. A failed load is not remembered. load()
+  // starts before this returns, so what it reserves is taken at once.
   remember(key, load, ttlMs = this.ttlMs) {
     const cached = this.get(key);
     if (cached !== undefined) return Promise.resolve(cached);
     let pending = this.loading.get(key);
     if (!pending) {
-      pending = Promise.resolve()
-        .then(load)
-        .then((value) => this.set(key, value, ttlMs))
+      pending = (async () => this.set(key, await load(), ttlMs))()
         .finally(() => this.loading.delete(key));
       this.loading.set(key, pending);
     }

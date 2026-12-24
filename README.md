@@ -18,7 +18,7 @@ THE Travel Club is a travel aggregation engine that connects flight, hotel, car,
 - Ranks offers by lowest known total price first, then by score.
 - Supports score-first sorting with `sort=score` for future “best value” experiences.
 - Caches results in memory by what was actually asked (parameter order, letter case, sorting, and unknown parameters do not matter) and merges identical searches that arrive together.
-- Protects provider quotas with a token-bucket rate limiter (a price calendar costs one token per day searched), a daily search limit per key-based provider (`PROVIDER_DAILY_SEARCH_LIMIT`), and per-provider timeouts.
+- Protects provider quotas with a token-bucket rate limiter (a price calendar costs one token per day searched), a daily search limit per key-based provider (`PROVIDER_DAILY_SEARCH_LIMIT`), of which one client gets a tenth (`PROVIDER_DAILY_CLIENT_PERCENT`), and per-provider timeouts.
 - Isolates provider failures (e.g. an unreachable live source) so the rest of the response still succeeds.
 
 > This engine can compare available prices from connected providers, but it should not be marketed as a guaranteed lowest-price engine until live providers, fee normalization, availability validation, and checkout/deep-link tracking are implemented.
@@ -513,7 +513,10 @@ The codebase has been through a multi-lens red-team audit (SSRF/injection, auth/
 DoS/resource-exhaustion, error-leakage, correctness). Notable protections:
 
 - **Per-client rate limiting**: each authenticated principal (or client IP) gets its own token
-  bucket, so one abusive caller can't exhaust everyone's quota. Tracked keys are LRU-bounded.
+  bucket, which limits bursts. Tracked keys are LRU-bounded. The daily provider allowance is shared
+  on purpose: one client can use a tenth of it, visitors who are not signed in three quarters
+  together, so a single caller cannot switch off live prices for everybody. Many addresses acting
+  together can still use up the visitors' part.
 - **Streaming response cap**: the shared HTTP client rejects oversized upstream bodies via
   `Content-Length` and incremental streaming, so a hostile provider can't OOM the process.
 - **No secret leakage**: the authenticated principal is a one-way SHA-256 fingerprint (never key

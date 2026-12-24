@@ -76,7 +76,7 @@ export class TravelEngine {
     // traffic is shed as early and cheaply as possible.
     this.consumeRateLimit(type, context);
     const validatedQuery = validateQuery(type, query, { maxQueryLength: this.maxQueryLength });
-    return this.present(await this.runCached(type, validatedQuery), validatedQuery);
+    return this.present(await this.runCached(type, validatedQuery, budgetCaller(context)), validatedQuery);
   }
 
   consumeRateLimit(type, context = {}, tokens = 1) {
@@ -94,14 +94,23 @@ export class TravelEngine {
   // Cache-aware execution shared by search(), the flexible-date calendar, and
   // the alert sweep, so a date one of them fetched is reused by the others.
   // Identical searches that arrive together share one round of provider calls.
-  // Assumes the query is already validated.
-  async runCached(type, validatedQuery) {
+  // Assumes the query is already validated. `caller` says whose share of the
+  // daily provider limits a new search counts for (see ProviderBudget); answers
+  // from the cache are free.
+  async runCached(type, validatedQuery, caller = {}) {
     let loaded = false;
-    const result = await this.cache.remember(stableCacheKey(type, validatedQuery), async () => {
+    let key = stableCacheKey(type, validatedQuery);
+    const refused = this.providers
+      .filter((provider) => provider.metered && provider.ready && provider.supports(type) && !this.budget.allows(provider.name, caller))
+      .map((provider) => provider.name);
+    // Without these sources the result is only good for callers who may not use
+    // them either, so it is kept apart from the full one.
+    if (refused.length > 0 && !this.cache.get(key)) key += ` without ${refused}`;
+    const result = await this.cache.remember(key, async () => {
       loaded = true;
       this.metrics.increment('search.cache_miss', { type });
       const startedAt = Date.now();
-      const value = await this.executeSearch(type, validatedQuery);
+      const value = await this.executeSearch(type, validatedQuery, { caller, refused });
       this.metrics.observe('search.duration_ms', Date.now() - startedAt, { type });
       return value;
     });
@@ -129,7 +138,7 @@ export class TravelEngine {
 
     const calendar = [];
     for (const date of dates) {
-      const result = this.present(await this.runCached(type, { ...base, date }), base);
+      const result = this.present(await this.runCached(type, { ...base, date }, budgetCaller(context)), base);
       const cheapest = result.cheapest
         ? {
           total: result.cheapest.price.total,
@@ -153,19 +162,21 @@ export class TravelEngine {
     };
   }
 
-  // Asks every available provider and returns the merged result that is cached.
-  // present() turns it into a response.
-  async executeSearch(type, query) {
+  // Asks every available provider, except those that refused this caller for
+  // today, and returns the merged result that is cached. present() turns it into
+  // a response.
+  async executeSearch(type, query, { caller, refused }) {
     const activeProviders = [];
     const skippedProviders = [];
     for (const provider of this.providers) {
       if (!provider.ready || !provider.supports(type)) continue;
       if (!this.circuitBreaker.canCall(provider.name)) {
         skippedProviders.push({ provider: provider.name, offers: [], error: 'unavailable' });
-      } else if (provider.metered && !this.budget.take(provider.name)) {
+      } else if (refused.includes(provider.name)) {
         this.metrics.increment('provider.daily_limit', { provider: provider.name, type });
         skippedProviders.push({ provider: provider.name, offers: [], error: 'daily_limit' });
       } else {
+        if (provider.metered) this.budget.take(provider.name, caller);
         activeProviders.push(provider);
       }
     }
@@ -502,6 +513,11 @@ export class TravelEngine {
       throw err;
     }
   }
+}
+
+// Whom a search counts for. A member counts as such and by network address.
+function budgetCaller({ clientKey, address, visitor }) {
+  return { clients: [...new Set([clientKey, address])].filter(Boolean), visitor };
 }
 
 function roundMoney(amount) {

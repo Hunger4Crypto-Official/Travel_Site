@@ -208,6 +208,38 @@ test('a forgotten password is reset through the emailed link', async (t) => {
   assert.doesNotMatch(page.url(), /token/);
 });
 
+test('the emailed reset link works in a browser that is signed in', async (t) => {
+  const { site, page, button, link } = await visit(t);
+  await join(page);
+  const app = page.url().split('#')[0];
+  // Asked for on another device.
+  const ask = async () => {
+    const answer = await fetch(`${site.base}/v1/auth/reset-request`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'ada@example.com' }) });
+    assert.equal(answer.status, 202);
+    return site.sent.at(-1).text.match(/https?:\S+/)[0];
+  };
+  const first = await ask();
+  await page.goto(first);
+  await page.getByRole('heading', { name: 'Choose a new password' }).waitFor();
+  await page.getByLabel('New password').fill('new-password');
+  await button('Save and sign in').click();
+  await page.getByRole('heading', { name: 'Your membership' }).waitFor();
+  assert.doesNotMatch(page.url(), /token/);
+  const login = (password) => fetch(`${site.base}/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'ada@example.com', password }) }).then((res) => res.status);
+  assert.deepEqual([await login('correct-horse'), await login('new-password')], [401, 200]);
+
+  // A used link says so, and a new one can be asked for without signing out.
+  await page.goto(first);
+  await page.getByLabel('New password').fill('other-password');
+  await button('Save and sign in').click();
+  await page.getByText('expired or was already used').waitFor();
+  await link('Ask for a new link').click();
+  await page.getByRole('heading', { name: 'Reset your password' }).waitFor();
+  await link('Back to your account').click();
+  await page.getByRole('heading', { name: 'Your membership' }).waitFor();
+  assert.equal(page.url(), `${app}#account`);
+});
+
 test('a member can download their data and delete the account, which clears the device too', async (t) => {
   const { site, page, button, link } = await visit(t);
   await join(page);

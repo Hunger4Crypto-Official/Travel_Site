@@ -687,7 +687,9 @@ function renderBriefing(box, d, savedAt, ask){
 const LEGAL_LINKS='<p class="links"><a class="link" href="/privacy">Privacy</a> &middot; <a class="link" href="/terms">Terms</a> &middot; <a class="link" href="/v1/trust">Trust commitments</a></p>';
 function signInPrompt(msg){ const c=card(); c.appendChild(sub(esc(msg),'margin:0 0 12px')); c.appendChild(el('<a class="btn" href="#account">Sign in or join</a>')); return c; }
 function renderAccount(v,params){
-  if(!state.me) return renderAuth(v,(params&&params.get('mode'))||'signin',params);
+  const mode=(params&&params.get('mode'))||'signin';
+  // The emailed link has to work in a browser that is signed in too: signing out ends the link.
+  if(!state.me||mode==='forgot'||(mode==='reset'&&params.get('token'))) return renderAuth(v,mode,params);
   const m=state.me;
   v.appendChild(heading('Your membership'));
   const member=card();
@@ -732,13 +734,14 @@ function renderAuth(v,mode,params){
   c.appendChild(form(parts,step.label,'One moment...',async()=>{
     const secret={password:document.getElementById('a_pw').value};
     const d=await api(step.path,{method:'POST',body:step===AUTH.reset?{token:params.get('token'),...secret}:{email:q('a_email'),...secret}});
+    if(state.me&&state.me.id!==d.user.id) forgetBriefings(); // the link was for another member
     state.me=d.user; const next=state.returnTo||'account'; state.returnTo=null;
     // Replaces this step, so that Back does not return to it.
     history.replaceState(null,'','#'+next); navigated(); toast(step.done);
   }));
   v.appendChild(c);
   const link=(to,text)=>'<a class="link" href="#account?mode='+to+'">'+text+'</a>';
-  v.appendChild(el('<p class="links">'+(step===AUTH.join?'Already a member? '+link('signin','Sign in'):'New here? '+link('join','Create a free account')+' &middot; '+link('forgot','Forgot your password?'))+'</p>'));
+  v.appendChild(el('<p class="links">'+(state.me?link('forgot','Ask for a new link')+' &middot; <a class="link" href="#account">Back to your account</a>':step===AUTH.join?'Already a member? '+link('signin','Sign in'):'New here? '+link('join','Create a free account')+' &middot; '+link('forgot','Forgot your password?'))+'</p>'));
   v.appendChild(el(LEGAL_LINKS));
 }
 function renderForgot(v){
@@ -750,7 +753,7 @@ function renderForgot(v){
     toast('If that address has an account, a link is on its way. Look in your spam folder too.');
   }));
   v.appendChild(c);
-  v.appendChild(el('<p class="links"><a class="link" href="#account">Back to sign in</a></p>'));
+  v.appendChild(el('<p class="links"><a class="link" href="#account">Back to '+(state.me?'your account':'sign in')+'</a></p>'));
 }
 async function logout(){ try{ await api('/v1/auth/logout',{method:'POST'}); }catch(e){ if(e.offline){ toast('You are offline, so you are still signed in. Try again with a connection.'); return; } } state.me=null; forgetBriefings(); go('search'); }
 function openDeleteAccount(){

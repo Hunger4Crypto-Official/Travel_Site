@@ -5,7 +5,7 @@
 //   weather  - geocoding plus a short forecast
 //   places   - nearby points of interest
 //   guide    - a destination guide teaser
-//   holidays - public holidays for the destination country
+//   holidays - the next public holidays in the destination country
 //
 // Every source module arrives ALREADY CONSTRUCTED via the factory options and
 // this module never imports any of them. Weather is the backbone because it
@@ -28,6 +28,14 @@
 const NOT_FOUND_MESSAGE = 'No destination matched that name. Try a nearby major city.';
 const NO_COUNTRY_MESSAGE = 'No country code is known for this destination.';
 const SOURCE_DOWN_MESSAGE = 'This source is unavailable right now.';
+
+// Enough that a briefing saved for offline use still has some left weeks later.
+const MAX_HOLIDAYS = 12;
+// With fewer than this left in the year, next year's are fetched as well.
+const MIN_HOLIDAYS = 6;
+
+// As far ahead as the weather source looks. Asked for when the trip dates are known.
+const STAY_FORECAST_DAYS = 10;
 
 const WEATHER_ATTRIBUTION = 'Weather by Open-Meteo.com';
 const PLACES_ATTRIBUTION_FALLBACK = 'Map data (c) OpenStreetMap contributors (ODbL 1.0)';
@@ -61,6 +69,44 @@ function sectionFromOutcome(outcome) {
   return { status: 'unavailable', data: null, message };
 }
 
+// The calendar date at the destination, as YYYY-MM-DD.
+function dateAt(ms, timezone) {
+  try {
+    return new Intl.DateTimeFormat('sv-SE', { timeZone: timezone || 'UTC' }).format(ms);
+  } catch {
+    return new Date(ms).toISOString().slice(0, 10); // a zone this runtime does not know
+  }
+}
+
+// The public holidays within a stay, or null when they could not be looked up:
+// that must not read as "none".
+async function holidaysDuring(holidays, countryCode, { from, to }) {
+  const years = [...new Set([from, to].map((date) => Number(date.slice(0, 4))))];
+  const lists = await Promise.all(years.map((year) => holidays.holidays(countryCode, year))).catch(() => null);
+  if (!lists || lists.includes(null)) return null;
+  return lists.flatMap((list) => list.holidays).filter((holiday) => holiday.date >= from && holiday.date <= to);
+}
+
+// The next public holidays from `today` on, across the turn of the year. Null
+// when there is none to show.
+async function upcomingHolidays(holidays, countryCode, today, stay) {
+  const year = Number(today.slice(0, 4));
+  const current = await holidays.holidays(countryCode, year);
+  if (!current) return null;
+  let upcoming = current.holidays.filter((holiday) => holiday.date >= today);
+  if (upcoming.length < MIN_HOLIDAYS) {
+    // Next year may not be published yet. That must not hide what is left of
+    // this one.
+    const next = await holidays.holidays(countryCode, year + 1).catch(() => null);
+    if (next) upcoming = [...upcoming, ...next.holidays];
+  }
+  const duringStay = stay ? await holidaysDuring(holidays, countryCode, stay) : null;
+  if (upcoming.length === 0 && !duringStay?.length) return null;
+  upcoming.sort((a, b) => a.date.localeCompare(b.date));
+  upcoming = upcoming.slice(0, MAX_HOLIDAYS);
+  return { ...current, from: today, count: upcoming.length, holidays: upcoming, ...(stay ? { duringStay } : {}) };
+}
+
 // Factory. The four source modules are injected so tests never touch the
 // network; each must honor the contracts documented in its own module.
 export function createConcierge({
@@ -75,16 +121,16 @@ export function createConcierge({
   // Compose the briefing for one destination. Returns null when the composer
   // is disabled, throws a 404-style Error when nothing matches the name, and
   // otherwise always returns a briefing even when garnish sources fail.
-  async function lookup(city, { category = 'see' } = {}) {
+  // `place` picks one of several destinations with that name, and `stay`
+  // ({ from, to }, both dates) asks about the days of a trip.
+  async function lookup(city, { category = 'see', place = null, stay = null } = {}) {
     if (!active) return null;
 
     // Geocode errors propagate untouched; the router maps their .statusCode.
-    const geo = await weather.geocode(city);
+    const geo = await weather.geocode(city, { place });
     if (geo === null) {
       throw notFound(NOT_FOUND_MESSAGE);
     }
-
-    const year = new Date(now()).getUTCFullYear();
 
     const sections = {
       weather: null,
@@ -96,7 +142,7 @@ export function createConcierge({
     // Kick off every attempted source before awaiting anything so the whole
     // fan-out runs in parallel.
     const attempts = [
-      { key: 'weather', promise: weather.forecast(geo.latitude, geo.longitude) }
+      { key: 'weather', promise: weather.forecast(geo.latitude, geo.longitude, stay ? { days: STAY_FORECAST_DAYS } : {}) }
     ];
     if (places && places.enabled === true) {
       attempts.push({
@@ -105,11 +151,11 @@ export function createConcierge({
       });
     }
     if (guides && guides.enabled === true) {
-      attempts.push({ key: 'guide', promise: guides.guide(geo.name) });
+      attempts.push({ key: 'guide', promise: guides.guide(geo.name, { region: geo.region, country: geo.country, bestMatch: geo.bestMatch }) });
     }
     if (holidays && holidays.enabled === true) {
       if (typeof geo.countryCode === 'string' && geo.countryCode.length > 0) {
-        attempts.push({ key: 'holidays', promise: holidays.holidays(geo.countryCode, year) });
+        attempts.push({ key: 'holidays', promise: upcomingHolidays(holidays, geo.countryCode, dateAt(now(), geo.timezone), stay) });
       } else {
         // The module is willing but the geocoder gave us no country to ask
         // about, so the section is unavailable rather than disabled.
@@ -145,13 +191,17 @@ export function createConcierge({
     return {
       destination: {
         query: city,
+        id: geo.id ?? null,
         name: geo.name,
+        region: geo.region ?? null,
         country: geo.country,
         countryCode: geo.countryCode,
         latitude: geo.latitude,
         longitude: geo.longitude,
-        timezone: geo.timezone
+        timezone: geo.timezone,
+        alternatives: (geo.others ?? []).filter((other) => other.id).map(({ id, name, region, country }) => ({ id, name, region, country }))
       },
+      stay,
       sections,
       attribution,
       fetchedAt: new Date(now()).toISOString()

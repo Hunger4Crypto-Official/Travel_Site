@@ -1,14 +1,16 @@
 // Best-effort webhook notifier for price-alert notifications.
 //
-// The target URL is user-provided, so every delivery is gated by an SSRF guard
-// that rejects loopback/private/link-local/unique-local literals before any
-// network call is made. Delivery is best-effort: notify() never throws.
-//
-// NOTE: This guard only inspects URL *literals*. A public hostname that
-// resolves (via DNS) to a private/internal IP is NOT blocked here; fully
-// closing that hole needs resolve-then-pin at connect time and is out of
-// scope. Webhooks are opt-in and off by default, which bounds the exposure.
+// The target URL is user-provided, so every delivery is gated by an SSRF guard:
+// addresses that are not on the public internet are refused as URL literals and
+// again after DNS resolution, the connection goes only to an address that was
+// checked, and redirects are never followed. Delivery is best-effort: notify()
+// never throws. Webhooks are opt-in and off by default.
 
+import dns from 'node:dns';
+import http from 'node:http';
+import https from 'node:https';
+import { BlockList, isIPv6 } from 'node:net';
+import { Readable } from 'node:stream';
 import { fetchText } from './httpClient.js';
 
 const RESPONSE_MAX_BYTES = 64 * 1024;
@@ -31,35 +33,52 @@ export function parseIpv4(host) {
   return octets;
 }
 
-// True when the dotted-quad literal falls in a loopback/private/link-local
-// range (or is the unspecified 0.0.0.0). Non-IPv4 input returns false.
+// Everything that is not a public unicast address.
+const blockedIpv4 = blockList('ipv4', [
+  ['0.0.0.0', 8], // unspecified, "this network"
+  ['10.0.0.0', 8], // private
+  ['100.64.0.0', 10], // shared address space (carrier NAT, some cloud metadata)
+  ['127.0.0.0', 8], // loopback
+  ['169.254.0.0', 16], // link-local (covers metadata 169.254.169.254)
+  ['172.16.0.0', 12], // private
+  ['192.0.0.0', 24], // protocol assignments (covers metadata 192.0.0.192)
+  ['192.168.0.0', 16], // private
+  ['198.18.0.0', 15], // benchmarking
+  ['224.0.0.0', 3] // multicast, reserved, broadcast
+]);
+
+// The ranges that embed an IPv4 address are blocked whole: a public service has
+// no reason to be named that way, and unwrapping each form invites mistakes.
+const blockedIpv6 = blockList('ipv6', [
+  ['::', 96], // unspecified, loopback, IPv4-compatible
+  ['::ffff:0:0', 96], // IPv4-mapped
+  ['64:ff9b::', 96], // NAT64
+  ['64:ff9b:1::', 48], // NAT64, local use
+  ['2002::', 16], // 6to4
+  ['fc00::', 7], // unique-local
+  ['fe80::', 10], // link-local
+  ['fec0::', 10], // site-local
+  ['ff00::', 8] // multicast
+]);
+
+function blockList(family, subnets) {
+  const list = new BlockList();
+  for (const [net, prefix] of subnets) list.addSubnet(net, prefix, family);
+  return list;
+}
+
+// True when the dotted-quad literal is not a public address. Non-IPv4 input
+// returns false.
 export function isBlockedIpv4(host) {
-  const octets = parseIpv4(host);
-  if (!octets) return false;
-  const [a, b] = octets;
-  if (a === 0) return true; // 0.0.0.0/8 (includes 0.0.0.0)
-  if (a === 127) return true; // loopback 127.0.0.0/8
-  if (a === 10) return true; // private 10.0.0.0/8
-  if (a === 172 && b >= 16 && b <= 31) return true; // private 172.16.0.0/12
-  if (a === 192 && b === 168) return true; // private 192.168.0.0/16
-  if (a === 169 && b === 254) return true; // link-local 169.254.0.0/16 (covers metadata 169.254.169.254)
-  return false;
+  return parseIpv4(host) !== null && blockedIpv4.check(host, 'ipv4');
 }
 
 // --- IPv6 helpers -----------------------------------------------------------
 
-// True when the IPv6 literal (already stripped of brackets) is loopback,
-// unspecified, unique-local (fc00::/7) or link-local (fe80::/10).
+// True when the IPv6 literal (already stripped of brackets) is not a public
+// address. Non-IPv6 input returns false.
 export function isBlockedIpv6(host) {
-  if (typeof host !== 'string' || !host.includes(':')) return false;
-  const h = host.toLowerCase().trim();
-  if (h === '::1') return true; // loopback
-  if (h === '::') return true; // unspecified
-  // Unique-local fc00::/7 -> first hextet high byte 0xfc or 0xfd.
-  if (/^f[cd]/.test(h)) return true;
-  // Link-local fe80::/10 -> first hextet in fe80..febf.
-  if (/^fe[89ab]/.test(h)) return true;
-  return false;
+  return typeof host === 'string' && isIPv6(host) && blockedIpv6.check(host, 'ipv6');
 }
 
 // --- SSRF guard -------------------------------------------------------------
@@ -70,20 +89,23 @@ export function isBlockedIpv6(host) {
 // before we inspect the host, so isBlockedIpv4 already catches them; an
 // out-of-range integer makes new URL() throw, which is rejected below. Verified
 // by test.
-export function isAllowedWebhookUrl(url) {
+export function isAllowedWebhookUrl(url, { httpsOnly = false } = {}) {
   let parsed;
   try {
     parsed = new URL(url);
   } catch {
     return false;
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  if (parsed.protocol !== 'https:' && (httpsOnly || parsed.protocol !== 'http:')) return false;
 
   let host = parsed.hostname.toLowerCase();
   // URL keeps IPv6 hosts wrapped in brackets; strip them for literal checks.
   if (host.startsWith('[') && host.endsWith(']')) {
     host = host.slice(1, -1);
   }
+
+  // "localhost." is the same name with an explicit DNS root.
+  if (host.endsWith('.')) host = host.slice(0, -1);
 
   if (host === 'localhost' || host.endsWith('.localhost')) return false;
   if (isBlockedIpv4(host)) return false;
@@ -92,19 +114,53 @@ export function isAllowedWebhookUrl(url) {
   return true;
 }
 
+// A fetch for user-provided URLs that can only reach the public internet. The
+// name is resolved once, every address is checked, and the socket connects to
+// what was checked, so DNS cannot answer differently in between. It has no
+// redirect handling at all: a 3xx is returned as it is.
+export function createPublicFetch({ lookup = dns.lookup, isBlocked = (address) => isBlockedIpv4(address) || isBlockedIpv6(address) } = {}) {
+  const guardedLookup = (hostname, options, callback) => {
+    lookup(hostname, { ...options, all: true }, (err, addresses) => {
+      if (err) return callback(err);
+      if (addresses.length === 0 || addresses.some(({ address }) => isBlocked(address))) {
+        return callback(new Error('Target resolves to an address that is not public'));
+      }
+      if (options.all) return callback(null, addresses);
+      return callback(null, addresses[0].address, addresses[0].family);
+    });
+  };
+
+  return (url, { method = 'GET', headers = {}, body = null, signal } = {}) => new Promise((resolve, reject) => {
+    const target = new URL(url);
+    const client = target.protocol === 'https:' ? https : http;
+    // A fresh connection each time: a pooled one would skip the lookup.
+    const req = client.request(target, { method, headers, signal, agent: false, lookup: guardedLookup }, (res) => {
+      resolve({
+        ok: res.statusCode >= 200 && res.statusCode < 300,
+        status: res.statusCode,
+        headers: { get: (name) => res.headers[name.toLowerCase()] ?? null },
+        body: Readable.toWeb(res)
+      });
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
 // --- Notifier ---------------------------------------------------------------
 
 export function createNotifier({
-  fetchImpl = globalThis.fetch,
+  fetchImpl = createPublicFetch(),
   timeoutMs = 5000,
   enabled = false,
+  httpsOnly = false,
   logger = null
 } = {}) {
   async function notify(target, payload) {
     if (!enabled) return { delivered: false, reason: 'disabled' };
     if (!target) return { delivered: false, reason: 'no-target' };
 
-    if (!isAllowedWebhookUrl(target)) {
+    if (!isAllowedWebhookUrl(target, { httpsOnly })) {
       logger?.warn?.('Webhook target rejected by SSRF guard (URL redacted)');
       return { delivered: false, reason: 'blocked' };
     }
@@ -114,6 +170,7 @@ export function createNotifier({
         fetchImpl,
         timeoutMs,
         method: 'POST',
+        redirect: 'manual',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
         maxBytes: RESPONSE_MAX_BYTES

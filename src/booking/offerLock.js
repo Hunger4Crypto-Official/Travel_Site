@@ -4,14 +4,15 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 // booking time. Without integrity protection a caller can fabricate an offer or
 // tamper with its price to farm loyalty points or dodge the service fee. Each
 // search offer is therefore signed server-side over the fields that matter
-// economically (type, id, total, currency) plus an expiry; booking refuses any
-// offer whose lock is missing, tampered, or expired.
+// economically (type, id, total, currency, whether it is an estimate), the supplier rate it books, and an
+// expiry; booking refuses any offer whose lock is missing, tampered, or expired.
 
 const DEFAULT_TTL_MS = 30 * 60 * 1000; // a locked price is bookable for 30 minutes.
 
 function canonical(offer, exp) {
   const price = offer && offer.price ? offer.price : {};
-  return `${offer?.type}|${offer?.id}|${price.total}|${price.currency}|${exp}`;
+  // JSON keeps the fields apart; ids and rate keys can contain any separator.
+  return JSON.stringify([offer?.type, offer?.id, price.total, price.currency, Boolean(price.estimated), offer?.details?.rateKey ?? null, exp]);
 }
 
 function sign(secret, offer, exp) {

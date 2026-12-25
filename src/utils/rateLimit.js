@@ -24,9 +24,9 @@ export class TokenBucketRateLimiter {
     this.updatedAt = now;
   }
 
-  // Whole seconds a client should wait for at least one token to refill.
-  retryAfterSeconds() {
-    return Math.max(1, Math.ceil(60 / (this.refillPerMinute || 1)));
+  // Whole seconds a client should wait for that many tokens to refill.
+  retryAfterSeconds(tokens = 1) {
+    return Math.max(1, Math.ceil((60 * tokens) / (this.refillPerMinute || 1)));
   }
 }
 
@@ -59,7 +59,18 @@ export class KeyedRateLimiter {
     return bucket.consume(tokens);
   }
 
-  retryAfterSeconds() {
-    return Math.max(1, Math.ceil(60 / (this.refillPerMinute || 1)));
+  retryAfterSeconds(tokens = 1) {
+    return Math.max(1, Math.ceil((60 * tokens) / (this.refillPerMinute || 1)));
+  }
+
+  // Give back tokens that were taken for something that did not happen.
+  refund(key, tokens = 1) {
+    const bucket = this.buckets.get(key);
+    if (bucket) bucket.tokens = Math.min(bucket.capacity, bucket.tokens + tokens);
+  }
+
+  // Give a key its full allowance back.
+  reset(key) {
+    this.buckets.delete(key);
   }
 }

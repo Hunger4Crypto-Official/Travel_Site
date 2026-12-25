@@ -20,12 +20,18 @@
 //     null (a disabled marker). Callers treat null as "no enrichment available"
 //     and carry on without inventing data.
 //   - Bad input throws an Error with `.statusCode = 400`.
+//   - Results are cached, including "nothing found", and callers that ask for the
+//     same thing at once share one upstream call. Failures are not cached.
 //   - Any upstream failure or malformed response is wrapped into an Error with
 //     `.statusCode = 502` and a safe, generic message. Upstream error detail is
 //     kept only on `.cause` and never placed in the client-facing message.
 
+import { MemoryCache } from '../utils/cache.js';
+
 const BASE_URL = 'https://date.nager.at/api/v3';
 const SOURCE_LABEL = 'Nager.Date public holidays (enrichment only)';
+const CACHE_MAX_ENTRIES = 1000;
+const CACHE_TTL_MS = 7 * 86400000; // set by law, rarely amended
 const MIN_YEAR = 1975;
 const MAX_YEAR = 2100;
 
@@ -82,7 +88,8 @@ export function createPublicHolidays({
   fetchJson = null,
   enabled = false,
   timeoutMs = 5000,
-  now = () => Date.now()
+  now = () => Date.now(),
+  cache = new MemoryCache({ maxEntries: CACHE_MAX_ENTRIES, now })
 } = {}) {
   const client = typeof fetchJson === 'function' ? fetchJson : null;
   const active = enabled === true && client !== null;
@@ -96,7 +103,10 @@ export function createPublicHolidays({
 
     const code = normalizeCountryCode(countryCode);
     const resolvedYear = normalizeYear(year);
+    return cache.remember(`${code}:${resolvedYear}`, () => fetchHolidays(code, resolvedYear), CACHE_TTL_MS);
+  }
 
+  async function fetchHolidays(code, resolvedYear) {
     let payload;
     try {
       payload = await client(`${BASE_URL}/PublicHolidays/${resolvedYear}/${code}`, {

@@ -68,36 +68,26 @@ test('createCustomer rejects a bad userId', async () => {
   );
 });
 
-// --- Sandbox createSubscription ---------------------------------------------
+// --- Sandbox subscription ---------------------------------------------------
 
-test('sandbox createSubscription is deterministic and uses the injected clock', async () => {
+test('the sandbox subscription is active at once and is never used with a key', () => {
   const gw = createStripeGateway({ now: fixedNow });
-  const a = await gw.createSubscription({ customerId: 'cus_1', priceId: 'price_x', tierId: 'gold' });
-  const b = await gw.createSubscription({ customerId: 'cus_1', priceId: 'price_x', tierId: 'gold' });
-  assert.deepEqual(a, {
-    subscriptionId: 'sub_sandbox_cus_1_gold',
-    status: 'active',
-    currentPeriodEnd: FIXED_NOW + 30 * 24 * 60 * 60 * 1000,
-    tierId: 'gold'
+  assert.deepEqual(gw.simulateSubscription({ customerId: 'cus_sandbox_u1' }), {
+    subscriptionId: 'sub_sandbox_cus_sandbox_u1', status: 'active', currentPeriodEnd: FIXED_NOW + 30 * 24 * 60 * 60 * 1000
   });
-  assert.deepEqual(a, b);
+  assert.throws(() => createStripeGateway({ secretKey: 'sk_test_1' }).simulateSubscription({ customerId: 'cus_1' }), /never simulated/);
 });
 
-test('sandbox createSubscription uses the default now() when none is injected', async () => {
-  const gw = createStripeGateway();
-  const before = Date.now();
-  const res = await gw.createSubscription({ customerId: 'cus_1', tierId: 'gold' });
-  const after = Date.now();
-  const window = 30 * 24 * 60 * 60 * 1000;
-  assert.ok(res.currentPeriodEnd >= before + window && res.currentPeriodEnd <= after + window);
+test('ids made up by the sandbox and real ones are told apart', () => {
+  const sandbox = createStripeGateway();
+  const real = createStripeGateway({ secretKey: 'sk_test_1' });
+  assert.deepEqual([sandbox.owns('cus_sandbox_u1'), sandbox.owns('sub_1')], [true, false]);
+  assert.deepEqual([real.owns('cus_sandbox_u1'), real.owns('sub_1')], [false, true]);
 });
 
-test('createSubscription rejects a missing customerId', async () => {
-  const gw = createStripeGateway();
-  await assert.rejects(
-    () => gw.createSubscription({ tierId: 'gold' }),
-    (err) => err.statusCode === 400 && err.message === 'A billing customer is required'
-  );
+test('test mode is read from the key', () => {
+  const testMode = (secretKey) => createStripeGateway({ secretKey }).testMode;
+  assert.deepEqual([null, 'sk_test_1', 'rk_test_1', 'sk_live_1', 'rk_live_1'].map(testMode), [false, true, true, false, false]);
 });
 
 // --- Sandbox cancelSubscription ---------------------------------------------
@@ -116,41 +106,6 @@ test('cancelSubscription rejects a missing subscriptionId', async () => {
   );
 });
 
-// --- Sandbox charge ---------------------------------------------------------
-
-test('sandbox charge is deterministic', async () => {
-  const gw = createStripeGateway();
-  const a = await gw.charge({ customerId: 'cus_1', amount: 12.5 });
-  const b = await gw.charge({ customerId: 'cus_1', amount: 12.5 });
-  assert.deepEqual(a, {
-    paymentId: 'pi_sandbox_cus_1_1250',
-    status: 'succeeded',
-    amount: 12.5,
-    currency: 'usd'
-  });
-  assert.deepEqual(a, b);
-});
-
-test('charge rejects a missing customer or non-positive amount', async () => {
-  const gw = createStripeGateway();
-  await assert.rejects(
-    () => gw.charge({ customerId: '', amount: 10 }),
-    (err) => err.statusCode === 400 && err.message === 'A customer and a positive amount are required to charge'
-  );
-  await assert.rejects(
-    () => gw.charge({ customerId: 'cus_1', amount: 0 }),
-    (err) => err.statusCode === 400
-  );
-  await assert.rejects(
-    () => gw.charge({ customerId: 'cus_1', amount: Infinity }),
-    (err) => err.statusCode === 400
-  );
-  await assert.rejects(
-    () => gw.charge({ customerId: 'cus_1', amount: 'ten' }),
-    (err) => err.statusCode === 400
-  );
-});
-
 // --- Live createCustomer ----------------------------------------------------
 
 test('live createCustomer posts a form body and reads the returned id', async () => {
@@ -163,6 +118,8 @@ test('live createCustomer posts a form body and reads the returned id', async ()
   assert.equal(url, 'https://api.stripe.com/v1/customers');
   assert.equal(options.method, 'POST');
   assert.equal(options.headers.Authorization, 'Bearer sk_live_1');
+  assert.equal(options.headers['Stripe-Version'], '2026-12-16.endive');
+  assert.equal(options.headers['Idempotency-Key'], 'customer-u1', 'simultaneous first attempts share one customer');
   assert.equal(options.headers['Content-Type'], 'application/x-www-form-urlencoded');
   assert.equal(typeof options.body, 'string');
   assert.match(options.body, /email=ada%40example.com/);
@@ -180,44 +137,76 @@ test('live createCustomer wraps a fetch rejection into a 502', async () => {
   );
 });
 
-// --- Live createSubscription ------------------------------------------------
+// --- Live subscriptions -----------------------------------------------------
 
-test('live createSubscription posts a form body and converts the period end to ms', async () => {
-  const rec = recorder({ id: 'sub_live_1', status: 'active', current_period_end: 1_700_500_000 });
-  const gw = createStripeGateway({ secretKey: 'sk_live_1', fetchJson: rec.fetchJson });
-  const res = await gw.createSubscription({ customerId: 'cus_1', priceId: 'price_x', tierId: 'gold' });
-  assert.deepEqual(res, {
-    subscriptionId: 'sub_live_1',
-    status: 'active',
-    currentPeriodEnd: 1_700_500_000 * 1000,
-    tierId: 'gold'
-  });
+// The shape Stripe documents for STRIPE_API_VERSION.
+const stripeSubscription = (over = {}) => ({
+  id: 'sub_1', object: 'subscription', customer: 'cus_1', status: 'active', metadata: { userId: 'u1' },
+  items: { data: [{ id: 'si_1', current_period_end: 1_700_500_000, price: { id: 'price_x' } }] },
+  latest_invoice: { id: 'in_1', hosted_invoice_url: 'https://invoice.stripe.com/i/1' }, pending_update: null, ...over
+});
+const readAs = {
+  subscriptionId: 'sub_1', customerId: 'cus_1', userId: 'u1', status: 'active', itemId: 'si_1', priceId: 'price_x',
+  currentPeriodEnd: 1_700_500_000_000, paymentUrl: 'https://invoice.stripe.com/i/1'
+};
+const live = (fetchJson) => createStripeGateway({ secretKey: 'sk_live_1', fetchJson });
 
+test('createCheckoutSession opens a subscription payment page tied to the member', async () => {
+  const rec = recorder({ id: 'cs_1', url: 'https://checkout.stripe.com/c/1' });
+  const page = { customerId: 'cus_1', userId: 'u1', priceId: 'price_x', successUrl: 'https://club.example/app?billing=success', cancelUrl: 'https://club.example/app?billing=cancelled' };
+  assert.deepEqual(await live(rec.fetchJson).createCheckoutSession({ ...page, idempotencyKey: 'k' }), { url: 'https://checkout.stripe.com/c/1' });
   const { url, options } = rec.last();
-  assert.equal(url, 'https://api.stripe.com/v1/subscriptions');
-  assert.equal(options.method, 'POST');
-  assert.equal(typeof options.body, 'string');
-  assert.match(options.body, /customer=cus_1/);
-  assert.match(options.body, /items%5B0%5D%5Bprice%5D=price_x/);
+  assert.equal(url, 'https://api.stripe.com/v1/checkout/sessions');
+  assert.equal(options.headers['Idempotency-Key'], 'k-checkout');
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(options.body)), {
+    mode: 'subscription', customer: 'cus_1', client_reference_id: 'u1',
+    'line_items[0][price]': 'price_x', 'line_items[0][quantity]': '1', 'subscription_data[metadata][userId]': 'u1',
+    success_url: page.successUrl, cancel_url: page.cancelUrl
+  });
+  await assert.rejects(() => live(rec.fetchJson).createCheckoutSession({ ...page, priceId: null }), (err) => err.statusCode === 400);
+  await assert.rejects(() => live(rec.fetchJson).createCheckoutSession({ ...page, customerId: '' }), (err) => err.statusCode === 400);
+  assert.equal(rec.calls.length, 1);
 });
 
-test('live createSubscription rejects when priceId is missing', async () => {
-  const rec = recorder({ id: 'sub_live_1' });
-  const gw = createStripeGateway({ secretKey: 'sk_live_1', fetchJson: rec.fetchJson });
-  await assert.rejects(
-    () => gw.createSubscription({ customerId: 'cus_1', tierId: 'gold' }),
-    (err) => err.statusCode === 400 && err.message === 'A price is not configured for that tier'
-  );
-  assert.equal(rec.calls.length, 0);
+test('expireOpenCheckouts closes every payment page still open', async () => {
+  const calls = [];
+  const fetchJson = async (url, { method }) => { calls.push(`${method} ${url}`); return { data: [{ id: 'cs_1' }, { id: 'cs_2' }] }; };
+  await live(fetchJson).expireOpenCheckouts({ customerId: 'cus_1' });
+  assert.deepEqual(calls, [
+    'GET https://api.stripe.com/v1/checkout/sessions?customer=cus_1&status=open&limit=100',
+    'POST https://api.stripe.com/v1/checkout/sessions/cs_1/expire',
+    'POST https://api.stripe.com/v1/checkout/sessions/cs_2/expire'
+  ]);
 });
 
-test('live createSubscription wraps a fetch rejection into a 502', async () => {
-  const cause = new Error('down');
-  const gw = createStripeGateway({ secretKey: 'sk_live_1', fetchJson: rejecter(cause) });
-  await assert.rejects(
-    () => gw.createSubscription({ customerId: 'cus_1', priceId: 'price_x', tierId: 'gold' }),
-    (err) => err.statusCode === 502 && err.cause === cause
-  );
+test('a subscription is read from its items, and one that never started is not listed', async () => {
+  const rec = recorder({ data: [stripeSubscription(), stripeSubscription({ id: 'sub_2', status: 'incomplete' })] });
+  assert.deepEqual(await live(rec.fetchJson).listSubscriptions({ customerId: 'cus_1' }), [readAs]);
+  assert.match(rec.last().url, /subscriptions\?customer=cus_1&limit=100&expand%5B%5D=data\.latest_invoice$/);
+
+  const one = recorder(stripeSubscription({ latest_invoice: 'in_1', items: { data: [] } }));
+  assert.deepEqual(await live(one.fetchJson).getSubscription({ subscriptionId: 'sub_1' }), { ...readAs, itemId: null, priceId: null, currentPeriodEnd: null, paymentUrl: null });
+});
+
+test('changeSubscription moves the one item to the new price and applies it only once paid', async () => {
+  const rec = recorder(stripeSubscription({ pending_update: { expires_at: 1 } }));
+  const changed = await live(rec.fetchJson).changeSubscription({ subscriptionId: 'sub_1', itemId: 'si_1', priceId: 'price_y', idempotencyKey: 'k' });
+  assert.deepEqual(changed, { ...readAs, paymentPending: true });
+  const { url, options } = rec.last();
+  assert.equal(url, 'https://api.stripe.com/v1/subscriptions/sub_1');
+  assert.equal(options.headers['Idempotency-Key'], 'k-change');
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(options.body)), {
+    'items[0][id]': 'si_1', 'items[0][price]': 'price_y', proration_behavior: 'always_invoice', payment_behavior: 'pending_if_incomplete', 'expand[]': 'latest_invoice'
+  });
+  await assert.rejects(() => live(rec.fetchJson).changeSubscription({ subscriptionId: 'sub_1', itemId: 'si_1', priceId: null }), (err) => err.statusCode === 400);
+});
+
+test('only a payment that may have gone through leaves the outcome unknown', async () => {
+  const change = (err) => live(rejecter(err)).changeSubscription({ subscriptionId: 'sub_1', itemId: 'si_1', priceId: 'p' });
+  const timeout = Object.assign(new Error('timed out'), { statusCode: 504 });
+  await assert.rejects(() => change(timeout), (err) => err.statusCode === 502 && err.expose === false && err.cause === timeout);
+  await assert.rejects(() => change(Object.assign(new Error('declined'), { statusCode: 402 })), (err) => err.expose === true);
+  await assert.rejects(() => live(rejecter(timeout)).listSubscriptions({ customerId: 'cus_1' }), (err) => err.expose === true);
 });
 
 // --- Live cancelSubscription ------------------------------------------------
@@ -240,42 +229,6 @@ test('live cancelSubscription wraps a fetch rejection into a 502', async () => {
   const gw = createStripeGateway({ secretKey: 'sk_live_1', fetchJson: rejecter(cause) });
   await assert.rejects(
     () => gw.cancelSubscription({ subscriptionId: 'sub_1' }),
-    (err) => err.statusCode === 502 && err.cause === cause
-  );
-});
-
-// --- Live charge ------------------------------------------------------------
-
-test('live charge posts a payment intent form with description', async () => {
-  const rec = recorder({ id: 'pi_live_1', status: 'succeeded' });
-  const gw = createStripeGateway({ secretKey: 'sk_live_1', fetchJson: rec.fetchJson });
-  const res = await gw.charge({ customerId: 'cus_1', amount: 20, currency: 'eur', description: 'Gold tier' });
-  assert.deepEqual(res, { paymentId: 'pi_live_1', status: 'succeeded', amount: 20, currency: 'eur' });
-
-  const { url, options } = rec.last();
-  assert.equal(url, 'https://api.stripe.com/v1/payment_intents');
-  assert.equal(options.method, 'POST');
-  assert.equal(typeof options.body, 'string');
-  assert.match(options.body, /customer=cus_1/);
-  assert.match(options.body, /amount=2000/);
-  assert.match(options.body, /currency=eur/);
-  assert.match(options.body, /description=Gold\+tier/);
-  assert.match(options.body, /confirm=true/);
-  assert.match(options.body, /automatic_payment_methods%5Benabled%5D=true/);
-});
-
-test('live charge omits description when none is provided', async () => {
-  const rec = recorder({ id: 'pi_live_2', status: 'succeeded' });
-  const gw = createStripeGateway({ secretKey: 'sk_live_1', fetchJson: rec.fetchJson });
-  await gw.charge({ customerId: 'cus_1', amount: 5 });
-  assert.doesNotMatch(rec.last().options.body, /description=/);
-});
-
-test('live charge wraps a fetch rejection into a 502', async () => {
-  const cause = new Error('down');
-  const gw = createStripeGateway({ secretKey: 'sk_live_1', fetchJson: rejecter(cause) });
-  await assert.rejects(
-    () => gw.charge({ customerId: 'cus_1', amount: 10 }),
     (err) => err.statusCode === 502 && err.cause === cause
   );
 });

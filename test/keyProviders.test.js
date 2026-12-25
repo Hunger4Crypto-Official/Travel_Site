@@ -30,6 +30,18 @@ test('HotelbedsProvider signs requests and maps availability', async () => {
   assert.equal(body.occupancies[0].adults, 2);
 });
 
+test('HotelbedsProvider attaches the rate key of the advertised price, and only when it is bookable as is', async () => {
+  const hotel = (code, rates) => ({ code, name: 'H', minRate: '100.00', rooms: [{ rates: [{ rateKey: 'dear', rateType: 'BOOKABLE', net: '180.00' }] }, { rates }] });
+  const fetchImpl = stubFetch(jsonResponse({ hotels: { hotels: [
+    hotel(1, [{ rateKey: 'cheap', rateType: 'BOOKABLE', net: '100.00' }]),
+    hotel(2, [{ rateKey: 'stale', rateType: 'RECHECK', net: '100.00' }]),
+    { code: 3, name: 'H', minRate: '100.00' }
+  ] } }));
+  const provider = new HotelbedsProvider({ apiKey: 'K', secret: 'S', fetchImpl, now: () => 0 });
+  const offers = await provider.search('hotels', { cityCode: 'PMI', checkin: '2026-07-01', checkout: '2026-07-05' });
+  assert.deepEqual(offers.map((offer) => offer.details.rateKey), ['cheap', null, null]);
+});
+
 test('HotelbedsProvider returns [] without a valid city code and is unconfigured-safe', async () => {
   const fetchImpl = stubFetch(jsonResponse({}));
   const provider = new HotelbedsProvider({ apiKey: 'KEY', secret: 'SECRET', fetchImpl });
@@ -114,6 +126,15 @@ test('TravelpayoutsProvider appends the marker to the aviasales deep link when c
   const provider = new TravelpayoutsProvider({ token: 'TP', marker: '12345', fetchImpl });
   const offers = await provider.search('flights', { from: 'LAX', to: 'JFK' });
   assert.equal(offers[0].deepLink, 'https://www.aviasales.com/search/LAX0107JFK1?marker=12345');
+});
+
+test('TravelpayoutsProvider keeps the query string of the link and prices the whole party', async () => {
+  const fetchImpl = stubFetch(jsonResponse({ success: true, data: [{ origin: 'LAX', destination: 'JFK', price: 199.1, link: '/search/LAX0107JFK08071?t=abc' }] }));
+  const [offer] = await new TravelpayoutsProvider({ token: 'TP', marker: '12345', fetchImpl })
+    .search('flights', { from: 'LAX', to: 'JFK', adults: '2', children: '1' });
+  assert.equal(offer.deepLink, 'https://www.aviasales.com/search/LAX0107JFK08071?t=abc&marker=12345');
+  assert.equal(offer.price.total, 597.3);
+  assert.equal(offer.price.estimated, true);
 });
 
 test('HotelbedsProvider tolerates a sparse hotel record', async () => {

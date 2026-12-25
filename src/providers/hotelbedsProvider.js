@@ -106,11 +106,21 @@ export class HotelbedsProvider extends BaseProvider {
         category: hotel.categoryName ?? null,
         destination: hotel.destinationName ?? null,
         zone: hotel.zoneName ?? null,
-        rooms: Array.isArray(hotel.rooms) ? hotel.rooms.length : null
+        rooms: Array.isArray(hotel.rooms) ? hotel.rooms.length : null,
+        rateKey: bookableRateKey(hotel)
       },
       score: categoryScore(hotel.categoryName)
     });
   }
+}
+
+// The key of the rate behind minRate, which is what a booking has to name. Null
+// when that rate must be checked again first (rateType RECHECK) or is not listed,
+// so that such an offer is never booked on a guess.
+function bookableRateKey(hotel) {
+  const rates = (Array.isArray(hotel.rooms) ? hotel.rooms : []).flatMap((room) => room?.rates ?? []);
+  const rate = rates.find((candidate) => candidate.rateType === 'BOOKABLE' && Number(candidate.net) === Number(hotel.minRate));
+  return rate?.rateKey ?? null;
 }
 
 // Returns a booking URL only when the payload provides one; otherwise null.

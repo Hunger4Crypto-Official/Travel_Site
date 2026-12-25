@@ -7,15 +7,29 @@ import { PriceHistoryStore, priceHistoryKey } from '../src/utils/priceHistory.js
 
 const DAY = 86400000;
 
-test('priceHistoryKey builds per-vertical keys and returns null when unkeyable', () => {
-  assert.equal(priceHistoryKey('flights', { from: ' lax ', to: 'jfk' }), 'LAX-JFK');
+test('priceHistoryKey holds everything that moves a total', () => {
+  const flight = { from: ' lax ', to: 'jfk', date: '2027-05-01' };
+  assert.equal(priceHistoryKey('flights', flight), 'LAX-JFK|oneway|economy|1a0c|2027-05');
+  assert.equal(priceHistoryKey('flights', { ...flight, adults: 1, children: '0', cabin: 'Economy', date: '2027-05-30' }), priceHistoryKey('flights', flight));
+  assert.equal(
+    priceHistoryKey('flights', { ...flight, returnDate: '2027-05-09', adults: '2', children: '1', cabin: 'business' }),
+    'LAX-JFK|return|business|2a1c|2027-05'
+  );
+
+  const stay = { city: 'Las  Vegas', checkin: '2027-05-01', checkout: '2027-05-04' };
+  assert.equal(priceHistoryKey('hotels', stay), 'las vegas|3n|1r|1a0c|2027-05');
+  assert.equal(priceHistoryKey('hotels', { ...stay, cityCode: 'las', rooms: '2', adults: '4' }), 'las vegas/LAS|3n|2r|4a0c|2027-05');
+
+  assert.equal(priceHistoryKey('cars', { city: 'Miami', date: '2027-05-01' }), 'miami|any|2027-05');
+  assert.equal(priceHistoryKey('cars', { city: 'Miami', date: '2027-05-01', dropoff: '2027-05-08' }), 'miami|7d|2027-05');
+});
+
+test('priceHistoryKey tolerates missing dates and returns null when unkeyable', () => {
+  assert.equal(priceHistoryKey('flights', { from: 'LAX', to: 'JFK' }), 'LAX-JFK|oneway|economy|1a0c|any');
+  assert.equal(priceHistoryKey('hotels', { city: 'X', checkin: '2027-05-04', checkout: '2027-05-01' }), 'x|any|1r|1a0c|2027-05'); // inverted dates
   assert.equal(priceHistoryKey('flights', { from: 'LAX' }), null);
-  assert.equal(priceHistoryKey('flights', {}), null); // both endpoints missing
-  assert.equal(priceHistoryKey('hotels', { city: 'Las Vegas', checkin: '2027-05-01', checkout: '2027-05-04' }), 'las vegas|3n');
-  assert.equal(priceHistoryKey('hotels', { city: 'Las Vegas' }), 'las vegas|any'); // no dates -> unknown stay length
-  assert.equal(priceHistoryKey('hotels', { city: 'X', checkin: '2027-05-04', checkout: '2027-05-01' }), 'x|any'); // inverted dates
+  assert.equal(priceHistoryKey('flights', {}), null);
   assert.equal(priceHistoryKey('hotels', {}), null);
-  assert.equal(priceHistoryKey('cars', { city: 'Miami' }), 'miami');
   assert.equal(priceHistoryKey('cars', {}), null);
   assert.equal(priceHistoryKey('tracking', { icao24: '4b1814' }), null); // no meaningful price
 });
@@ -71,7 +85,7 @@ test('latestFor returns the newest entry for a key regardless of currency', () =
 test('persists to a JSONL file and reloads it, skipping malformed lines', () => {
   const dir = mkdtempSync(join(tmpdir(), 'price-history-'));
   const file = join(dir, 'history.jsonl');
-  let clock = 5;
+  const clock = 5;
 
   const store = new PriceHistoryStore({ filePath: file, now: () => clock });
   store.record({ type: 'flights', key: 'LAX-JFK', currency: 'USD', total: 100, provider: 'a' });

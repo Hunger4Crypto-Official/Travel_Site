@@ -36,3 +36,22 @@ test('lockOffer tolerates an offer with no price and uses defaults', () => {
   bare.lock = lockOffer(SECRET, bare); // default now()/ttl
   assert.equal(verifyOfferLock(SECRET, bare), true);
 });
+
+test('the lock covers the supplier rate, and no value can pose as two fields', () => {
+  const o = { type: 'hotels', id: 'h1', price: { total: 100, currency: 'USD' }, details: { rateKey: 'cheap|room' } };
+  o.lock = lockOffer(SECRET, o);
+  assert.equal(verifyOfferLock(SECRET, o), true);
+  assert.equal(verifyOfferLock(SECRET, { ...o, details: { rateKey: 'suite' } }), false);
+  assert.equal(verifyOfferLock(SECRET, { ...o, details: {} }), false);
+
+  const joined = { type: 'hotels', id: 'h1|100', price: { total: 'USD', currency: undefined } };
+  joined.lock = o.lock;
+  assert.equal(verifyOfferLock(SECRET, joined), false);
+});
+
+test('an estimate cannot be passed off as a verified price', () => {
+  const estimate = { type: 'hotels', id: 'h1', price: { total: 90, currency: 'USD', estimated: true } };
+  estimate.lock = lockOffer(SECRET, estimate);
+  assert.equal(verifyOfferLock(SECRET, estimate), true);
+  assert.equal(verifyOfferLock(SECRET, { ...estimate, price: { ...estimate.price, estimated: false } }), false);
+});

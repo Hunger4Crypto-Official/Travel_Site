@@ -1,21 +1,36 @@
 import { success, error } from '../utils/formatter.js';
-import { authenticate, createRequestContext, responseHeaders } from '../utils/http.js';
+import { addressKey, authenticate, createRequestContext, responseHeaders } from '../utils/http.js';
 import { readJsonBody, readRawBody } from '../utils/requestBody.js';
 import { lockOffer } from '../booking/offerLock.js';
+import { bodyFingerprint, idempotencyKey } from '../utils/idempotencyStore.js';
 import { toPrometheus } from '../observability/prometheus.js';
 import { CATEGORIES as PLACE_CATEGORIES } from '../enrichment/places.js';
+import { isIsoDate } from '../engine/queryValidation.js';
+import { cityOfAirport } from '../utils/geo.js';
+import { DEVICE_TTL_MS } from '../accounts/sessions.js';
 
 const SOURCE = 'the-travel-club';
 const SESSION_COOKIE = 'tc_session';
+const DEVICE_COOKIE = 'tc_device';
+const MAX_IDEMPOTENCY_KEY_LENGTH = 200;
+// Longer than any supplier call: a keyed request still open after this was cut
+// off, for example by a restart, and will never report back.
+const STALE_REQUEST_MS = 120000;
+const MAX_STAY_MS = 366 * 86400000;
+const OUTCOME_UNKNOWN = 'We could not confirm whether this went through. Check your trips or membership before trying again.';
 
 // Routes that accept a non-GET method, and the full method set each advertises
 // in its Allow header. Every other path is GET-only.
 const methodAllows = new Map([
   ['/v1/alerts', 'GET, POST, DELETE, OPTIONS'],
+  ['/v1/clicks', 'POST, OPTIONS'],
   ['/v1/orders', 'GET, POST, OPTIONS'],
   ['/v1/auth/signup', 'POST, OPTIONS'],
   ['/v1/auth/login', 'POST, OPTIONS'],
   ['/v1/auth/logout', 'POST, OPTIONS'],
+  ['/v1/auth/reset-request', 'POST, OPTIONS'],
+  ['/v1/auth/reset', 'POST, OPTIONS'],
+  ['/v1/me/delete', 'POST, OPTIONS'],
   ['/v1/billing/subscribe', 'POST, OPTIONS'],
   ['/v1/billing/cancel', 'POST, OPTIONS'],
   ['/v1/billing/webhook', 'POST, OPTIONS'],
@@ -27,11 +42,14 @@ const methodAllows = new Map([
 // dynamic, so they are matched by prefix rather than by an exact map key.
 function allowedMethods(pathname) {
   if (methodAllows.has(pathname)) return methodAllows.get(pathname);
+  if (/^\/v1\/orders\/[^/]+\/cancellation$/.test(pathname)) return 'POST, OPTIONS';
   if (pathname.startsWith('/v1/orders/')) return 'GET, DELETE, OPTIONS';
   return 'GET, OPTIONS';
 }
 
-const authPaths = new Set(['/v1/auth/signup', '/v1/auth/login', '/v1/auth/logout', '/v1/me']);
+const authPaths = new Set(['/v1/auth/signup', '/v1/auth/login', '/v1/auth/logout', '/v1/auth/reset-request', '/v1/auth/reset', '/v1/me', '/v1/me/export', '/v1/me/delete']);
+// Each costs a password hash or an email, or reveals whether a guess was right.
+const guardedAuthPaths = new Set(['/v1/auth/signup', '/v1/auth/login', '/v1/auth/reset-request', '/v1/auth/reset', '/v1/me/delete']);
 const billingPaths = new Set(['/v1/billing', '/v1/billing/subscribe', '/v1/billing/cancel', '/v1/billing/webhook']);
 const loyaltyPaths = new Set(['/v1/loyalty', '/v1/loyalty/redeem']);
 const assistantPaths = new Set(['/v1/assistant', '/v1/assistant/parse']);
@@ -51,7 +69,7 @@ const routeMap = new Map([
 
 // Versioned routes advertised in discovery responses (the unversioned aliases
 // stay available but are not promoted).
-const advertisedRoutes = [...[...routeMap.keys()].filter((path) => path.startsWith('/v1/')), '/v1/flights/calendar', '/v1/prices/history', '/v1/alerts', '/v1/orders', '/v1/billing', '/v1/loyalty', '/v1/assistant', '/v1/trust', '/v1/holidays', '/v1/concierge', '/v1/auth/signup', '/v1/auth/login', '/v1/me'];
+const advertisedRoutes = [...[...routeMap.keys()].filter((path) => path.startsWith('/v1/')), '/v1/flights/calendar', '/v1/prices/history', '/v1/alerts', '/v1/clicks', '/v1/orders', '/v1/billing', '/v1/loyalty', '/v1/assistant', '/v1/trust', '/v1/holidays', '/v1/concierge', '/v1/auth/signup', '/v1/auth/login', '/v1/auth/reset-request', '/v1/auth/reset', '/v1/me', '/v1/me/export', '/v1/me/delete'];
 const openapiPaths = new Set(['/openapi.yaml', '/openapi.json', '/v1/openapi.yaml']);
 const protectedPaths = new Set(['/ready', '/metrics']);
 
@@ -59,6 +77,12 @@ const protectedPaths = new Set(['/ready', '/metrics']);
 // self-contained single files, so they need inline style/script and same-origin
 // fetch, while still forbidding framing, external sources, and form exfiltration.
 const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+// A service worker runs under the policy of its own script. This one fetches the
+// app shell from this origin, which the API default would block.
+const WORKER_CSP = "default-src 'none'; connect-src 'self'; frame-ancestors 'none'";
+
+const pagePaths = new Set(['/app', '/admin', '/privacy', '/terms']);
 
 // Public static assets that make the web app installable (PWA). Served with a
 // long cache and their correct content types.
@@ -68,7 +92,24 @@ const staticAssets = new Map([
   ['/icon.svg', 'image/svg+xml']
 ]);
 
-export async function handleRequest(req, res, { engine, brand, logger, config, openapiSpec = null, pages = {}, assets = {}, accountService = null, bookingService = null, billingService = null, loyaltyService = null, assistantService = null, authLimiter = null, writeLimiter = null, offerSecret = null, idempotencyStore = null, auditLog = null, holidays = null, concierge = null }) {
+// The single entry point for a request. Whatever goes wrong while routing, the
+// caller gets a response and the returned promise resolves: a rejection here
+// would be unhandled in server.js and would end the process.
+export async function handleRequest(req, res, deps) {
+  try {
+    await routeRequest(req, res, deps);
+  } catch (err) {
+    deps.logger?.error('Unhandled request error', { error: err.message });
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
+    res.writeHead(500, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(error('Unexpected error', 500, undefined, { version: deps.brand.apiVersion }), null, 2));
+  }
+}
+
+async function routeRequest(req, res, { engine, brand, logger, config, openapiSpec = null, pages = {}, assets = {}, accountService = null, bookingService = null, billingService = null, loyaltyService = null, assistantService = null, authLimiter = null, signupLimiter = null, writeLimiter = null, enrichmentLimiter = null, offerSecret = null, idempotencyStore = null, auditLog = null, holidays = null, concierge = null, storage = null, memberData = null }) {
   const context = createRequestContext(req);
   setHeaders(res, responseHeaders({ requestId: context.requestId, origin: req.headers.origin, allowedOrigins: config.allowedOrigins }));
 
@@ -85,30 +126,77 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
   );
   // Sends a 429 and returns true when the keyed limiter is exhausted, else
   // false. Callers do `if (throttled(...)) return;` since the response is sent.
-  const throttled = (limiter, key) => {
+  const throttled = (limiter, key, message = 'Too many requests. Please slow down.') => {
     if (!limiter || limiter.consume(key)) return false;
     const retryAfter = limiter.retryAfterSeconds();
     res.setHeader('Retry-After', String(retryAfter));
-    fail(429, 'Too many requests. Please slow down.', { retryAfter });
+    fail(429, message, { retryAfter });
     return true;
   };
-  // Idempotency for money/booking mutations: a repeated request with the same
-  // Idempotency-Key replays the first response instead of acting twice.
-  const idemKeyFor = (principalKey) => {
-    const header = req.headers['idempotency-key'];
-    return idempotencyStore && header ? idempotencyStore.keyFor(principalKey, req.method, url.pathname, header) : null;
+  // Runs a money or booking mutation at most once per Idempotency-Key and sends
+  // the response. A duplicate gets the first answer, or a 409 while there is none.
+  const once = async (principalKey, statusCode, meta, action) => {
+    const body = await readJsonBody(req);
+    const payloadFor = (data) => success(SOURCE, data, { brand: brandMeta, requestId: context.requestId, version: brand.apiVersion, ...meta });
+    const clientKey = req.headers['idempotency-key'];
+    if (!idempotencyStore || clientKey === undefined) {
+      return sendJson(res, statusCode, payloadFor(await action(body, null)), context, logger);
+    }
+    if (!clientKey.trim() || clientKey.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
+      return fail(400, `Idempotency-Key must be 1 to ${MAX_IDEMPOTENCY_KEY_LENGTH} characters`);
+    }
+
+    const idem = idempotencyKey(principalKey, req.method, pathname, clientKey);
+    const fingerprint = bodyFingerprint(body);
+    const entry = await idempotencyStore.begin(idem, fingerprint, principalKey);
+    if (entry.state !== 'new') {
+      if (entry.fingerprint !== fingerprint) {
+        return fail(422, 'This request was already submitted with different details. Check your trips or membership before trying again.');
+      }
+      if (entry.state === 'done') {
+        res.setHeader('Idempotent-Replay', 'true');
+        return sendJson(res, entry.statusCode, entry.body, context, logger);
+      }
+      if (Date.now() - entry.createdAt > STALE_REQUEST_MS) return fail(409, OUTCOME_UNKNOWN);
+      res.setHeader('Retry-After', '2');
+      return fail(409, 'This request is already being processed. Please wait a moment.');
+    }
+
+    let data;
+    try {
+      data = await action(body, idem);
+    } catch (err) {
+      const failedStatus = err.statusCode || 500;
+      if (failedStatus < 500 || err.expose) {
+        // Refused before anything happened, so the same key may be used again.
+        await release(idem);
+        throw err;
+      }
+      // A supplier or payment timeout can hide a success. Acting again could book
+      // or charge twice, so this key keeps answering that the outcome is unknown.
+      logger?.warn('Outcome of a keyed request is unknown', { requestId: context.requestId, error: err.message, details: err.details });
+      await remember(idem, failedStatus, error(OUTCOME_UNKNOWN, failedStatus, undefined, { requestId: context.requestId, version: brand.apiVersion }));
+      return fail(failedStatus, OUTCOME_UNKNOWN);
+    }
+    const payload = payloadFor(data);
+    await remember(idem, statusCode, payload);
+    return sendJson(res, statusCode, payload, context, logger);
   };
-  const replayIdempotent = (idem) => {
-    const cached = idem && idempotencyStore.get(idem);
-    if (!cached) return false;
-    res.setHeader('Idempotent-Replay', 'true');
-    sendJson(res, cached.statusCode, cached.body, context, logger);
-    return true;
+  const release = async (idem) => {
+    try {
+      await idempotencyStore.release(idem);
+    } catch (err) {
+      logger?.warn('Idempotency key could not be released', { requestId: context.requestId, error: err.message });
+    }
   };
-  const okIdempotent = (idem, statusCode, data, extraMeta = {}) => {
-    const body = success(SOURCE, data, { brand: brandMeta, requestId: context.requestId, version: brand.apiVersion, ...extraMeta });
-    if (idem) idempotencyStore.put(idem, statusCode, body);
-    return sendJson(res, statusCode, body, context, logger);
+  // The action already happened, so failing to store its answer must not turn it
+  // into an error. The key then stays in progress, which still blocks a repeat.
+  const remember = async (idem, statusCode, payload) => {
+    try {
+      await idempotencyStore.complete(idem, statusCode, payload);
+    } catch (err) {
+      logger?.warn('Idempotent response could not be stored', { requestId: context.requestId, error: err.message });
+    }
   };
   // Immutable audit trail for security- and money-relevant actions (no-op when
   // no audit sink is configured).
@@ -116,7 +204,8 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
 
   if (req.method === 'OPTIONS') return sendJson(res, 204, null, context, logger);
 
-  const url = new URL(req.url, `http://${req.headers.host}`);
+  const url = parseRequestUrl(req);
+  if (!url) return fail(400, 'Malformed request URL or Host header');
   // Normalize a single trailing slash (e.g. /v1/flights/search/) so a common
   // copy-paste typo resolves to the real route instead of a 404.
   const pathname = url.pathname.length > 1 && url.pathname.endsWith('/')
@@ -135,14 +224,15 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
 
   // Identity from the session cookie (consumer web app). Independent of the
   // API-key auth used by programmatic clients; either can satisfy access.
-  const identity = accountService ? accountService.identify(readCookie(req, SESSION_COOKIE)) : null;
+  const identity = accountService ? await accountService.identify(readCookie(req, SESSION_COOKIE)) : null;
   // Rate-limit key: the signed-in user when present, else the client IP.
   const rlKey = identity ? `user:${identity.user.id}` : clientIp(req, config.trustProxyHops);
 
-  // CSRF defense-in-depth: reject a cross-origin mutating request that carries a
-  // session cookie. SameSite=Lax already blocks this in browsers; this is a
-  // second gate. Requests with no Origin header (API clients) are unaffected.
-  if ((req.method === 'POST' || req.method === 'DELETE') && readCookie(req, SESSION_COOKIE) && !originAllowed(req, config)) {
+  // Reject every mutating request from another site, with or without a session:
+  // SameSite=Lax keeps the cookie off such a request, but it does not keep the
+  // answer of a sign-in from putting a visitor into somebody else's account.
+  // Requests with no Origin header (API clients, webhooks) are unaffected.
+  if ((req.method === 'POST' || req.method === 'DELETE') && !originAllowed(req, config)) {
     return fail(403, 'Cross-origin request blocked');
   }
 
@@ -160,8 +250,8 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
     return ok(200, serviceIndex(brand));
   }
 
-  if (pathname === '/app' || pathname === '/admin') {
-    const page = pathname === '/app' ? pages.app : pages.admin;
+  if (pagePaths.has(pathname)) {
+    const page = pages[pathname.slice(1)];
     if (!page) return fail(404, 'This page is not available on this deployment', { path: pathname });
     res.setHeader('cache-control', 'public, max-age=60');
     res.setHeader('content-security-policy', PAGE_CSP);
@@ -190,6 +280,7 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
     const body = assets[pathname];
     if (!body) return fail(404, 'This asset is not available on this deployment', { path: pathname });
     res.setHeader('cache-control', 'public, max-age=3600');
+    if (pathname === '/sw.js') res.setHeader('content-security-policy', WORKER_CSP);
     return sendText(res, 200, body, staticAssets.get(pathname), context, logger);
   }
 
@@ -197,8 +288,8 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
   // in to the web app, and login must work before any credential exists.
   if (authPaths.has(pathname)) {
     if (!accountService) return fail(404, 'Accounts are not enabled on this deployment', { path: pathname });
-    // Throttle signup/login per client IP to blunt brute force and spam.
-    if ((pathname === '/v1/auth/signup' || pathname === '/v1/auth/login') && throttled(authLimiter, clientIp(req, config.trustProxyHops))) {
+    // Throttled per client IP to blunt brute force and spam.
+    if (guardedAuthPaths.has(pathname) && throttled(authLimiter, clientIp(req, config.trustProxyHops))) {
       return;
     }
     try {
@@ -208,18 +299,46 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
       }
       if (pathname === '/v1/auth/logout') {
         // Invalidate every existing token for this user, not just this cookie.
-        if (identity) { accountService.logout(identity.user); audit({ actor: identity.user.id, action: 'account.logout' }); }
+        if (identity) { await accountService.logout(identity.user); audit({ actor: identity.user.id, action: 'account.logout' }); }
         res.setHeader('Set-Cookie', clearCookie(config));
         return ok(200, { signedOut: true });
       }
+      if (pathname === '/v1/me/export' || pathname === '/v1/me/delete') {
+        if (!memberData) return fail(404, 'Not available on this deployment', { path: pathname });
+        if (!identity) return fail(401, 'Not signed in');
+        const { user } = identity;
+        if (pathname === '/v1/me/export') {
+          if (throttled(writeLimiter, rlKey)) return;
+          audit({ actor: user.id, action: 'account.export' });
+          res.setHeader('Content-Disposition', 'attachment; filename="travel-club-data.json"');
+          return ok(200, await memberData.export(user), { principal: `user:${user.id}` });
+        }
+        const removed = await memberData.delete(user, (await readJsonBody(req)).password);
+        audit({ actor: user.id, action: 'account.delete' });
+        res.setHeader('Set-Cookie', [clearCookie(config), deviceCookie('', config)]);
+        return ok(200, removed);
+      }
       const body = await readJsonBody(req);
-      const result = pathname === '/v1/auth/signup' ? await accountService.signup(body) : await accountService.login(body);
-      res.setHeader('Set-Cookie', sessionCookie(result.token, config));
-      audit({ actor: result.user.id, action: pathname === '/v1/auth/signup' ? 'account.signup' : 'account.login' });
+      if (pathname === '/v1/auth/reset-request') return ok(202, await accountService.requestReset(body));
+      const [act, action] = {
+        '/v1/auth/signup': ['signup', 'account.signup'],
+        '/v1/auth/login': ['login', 'account.login'],
+        '/v1/auth/reset': ['resetPassword', 'account.password_reset']
+      }[pathname];
+      const address = clientIp(req, config.trustProxyHops);
+      if (act === 'signup' && throttled(signupLimiter, address, 'Too many accounts were created from your network today. Please try again later.')) return;
+      const result = await accountService[act](body, { device: readCookie(req, DEVICE_COOKIE) }).catch((err) => {
+        // Only accounts that were created count, not typing errors.
+        if (act === 'signup') signupLimiter?.refund(address);
+        throw err;
+      });
+      res.setHeader('Set-Cookie', [sessionCookie(result.token, config), ...(result.deviceToken ? [deviceCookie(result.deviceToken, config)] : [])]);
+      audit({ actor: result.user.id, action });
       return ok(pathname === '/v1/auth/signup' ? 201 : 200, { user: result.user }, { principal: `user:${result.user.id}` });
     } catch (err) {
       const statusCode = err.statusCode || 500;
-      const message = statusCode >= 500 ? 'Unexpected error' : err.message;
+      const message = publicMessage(err, statusCode);
+      if (err.retryAfter) res.setHeader('Retry-After', String(err.retryAfter));
       if (statusCode >= 500) logger?.warn('Auth request failed', { requestId: context.requestId, error: err.message });
       return fail(statusCode, message);
     }
@@ -233,7 +352,9 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
     try {
       if (pathname === '/v1/billing/webhook') {
         const raw = await readRawBody(req);
-        return ok(200, billingService.handleWebhook(raw, req.headers['stripe-signature']));
+        const result = await billingService.handleWebhook(raw, req.headers['stripe-signature']);
+        if (result.applied) audit({ actor: result.userId, action: `billing.${result.action}`, target: result.tier });
+        return ok(200, result);
       }
       if (!identity) return fail(401, 'Sign in to manage your membership');
       const userPrincipal = `user:${identity.user.id}`;
@@ -241,19 +362,18 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
         return ok(200, billingService.status(identity.user), { principal: userPrincipal });
       }
       if (pathname === '/v1/billing/subscribe') {
-        const idem = idemKeyFor(userPrincipal);
-        if (replayIdempotent(idem)) return;
-        const body = await readJsonBody(req);
-        const subscribed = await billingService.subscribe(identity.user, body.tier);
-        audit({ actor: identity.user.id, action: 'billing.subscribe', target: body.tier });
-        return okIdempotent(idem, 200, subscribed, { principal: userPrincipal });
+        return await once(userPrincipal, 200, { principal: userPrincipal }, async (body, idem) => {
+          const subscribed = await billingService.subscribe(identity.user, body.tier, { idempotencyKey: idem });
+          audit({ actor: identity.user.id, action: 'billing.subscribe', target: body.tier });
+          return subscribed;
+        });
       }
       const cancelled = await billingService.cancel(identity.user);
       audit({ actor: identity.user.id, action: 'billing.cancel' });
       return ok(200, cancelled, { principal: userPrincipal });
     } catch (err) {
       const statusCode = err.statusCode || 500;
-      const message = statusCode >= 500 ? 'Unexpected error' : err.message;
+      const message = publicMessage(err, statusCode);
       if (statusCode >= 500) logger?.warn('Billing request failed', { requestId: context.requestId, error: err.message });
       return fail(statusCode, message);
     }
@@ -267,15 +387,13 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
     const userPrincipal = `user:${identity.user.id}`;
     try {
       if (pathname === '/v1/loyalty') {
-        return ok(200, loyaltyService.summary(identity.user), { principal: userPrincipal });
+        return ok(200, await loyaltyService.summary(identity.user), { principal: userPrincipal });
       }
-      const idem = idemKeyFor(userPrincipal);
-      if (replayIdempotent(idem)) return;
-      const body = await readJsonBody(req);
-      return okIdempotent(idem, 200, loyaltyService.redeem(identity.user, body.points), { principal: userPrincipal });
+      // Nothing would honor a credit yet, so the points stay where they are.
+      return fail(503, 'Points cannot be redeemed yet. Your balance is unchanged.');
     } catch (err) {
       const statusCode = err.statusCode || 500;
-      const message = statusCode >= 500 ? 'Unexpected error' : err.message;
+      const message = publicMessage(err, statusCode);
       if (statusCode >= 500) logger?.warn('Loyalty request failed', { requestId: context.requestId, error: err.message });
       return fail(statusCode, message);
     }
@@ -315,11 +433,17 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
   // Owner/rate-limit identity: the signed-in user when present, else the
   // API-key or anonymous principal from header auth.
   const principal = identity && !protectedPaths.has(pathname) ? `user:${identity.user.id}` : auth.principal;
-  // Membership tier drives member rates and the booking service fee.
+  // Membership tier drives the booking service fee.
   const tier = identity ? identity.user.tier : 'free';
 
   if (pathname === '/ready') {
     const readiness = engine.readiness();
+    if (storage) {
+      const { ok: storageOk, error: storageError } = await storage.check();
+      if (!storageOk) logger?.warn('Storage check failed', { storage: storage.kind, error: storageError });
+      readiness.storage = { kind: storage.kind, ok: storageOk };
+      readiness.ok = readiness.ok && storageOk;
+    }
     return ok(readiness.ok ? 200 : 503, readiness);
   }
 
@@ -346,6 +470,7 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
     // them: an honest "this source is down" beats a generic error.
     if (pathname === '/v1/holidays') {
       if (!holidays || !holidays.enabled) return fail(404, 'Holiday enrichment is not enabled on this deployment', { path: pathname });
+      if (throttled(enrichmentLimiter, clientIp(req, config.trustProxyHops))) return;
       try {
         return ok(200, await holidays.holidays(query.country, Number(query.year)), { principal });
       } catch (err) {
@@ -354,7 +479,7 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
       }
     }
 
-    // In-trip concierge briefing (free, keyless sources). Enrichment only: it
+    // In-trip concierge briefing (community sources). Enrichment only: it
     // composes weather, nearby places, a destination guide, and public holidays
     // and is never wired to pricing, ranking, booking, money, or compliance.
     if (pathname === '/v1/concierge') {
@@ -363,8 +488,14 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
       if (query.category && !Object.hasOwn(PLACE_CATEGORIES, query.category)) {
         return fail(400, `category must be one of: ${Object.keys(PLACE_CATEGORIES).join(', ')}`, { path: pathname });
       }
+      if (query.place && !/^\d{1,12}$/.test(query.place)) return fail(400, 'place must be the id of one of destination.alternatives', { path: pathname });
+      const stay = query.from || query.to ? { from: query.from || query.to, to: query.to || query.from } : null;
+      if (stay && (!isIsoDate(stay.from) || !isIsoDate(stay.to) || stay.to < stay.from || Date.parse(stay.to) - Date.parse(stay.from) > MAX_STAY_MS)) {
+        return fail(400, 'from and to must be dates (YYYY-MM-DD), in order and at most a year apart', { path: pathname });
+      }
+      if (throttled(enrichmentLimiter, clientIp(req, config.trustProxyHops))) return;
       try {
-        const briefing = await concierge.lookup(query.city, query.category ? { category: query.category } : {});
+        const briefing = await concierge.lookup(query.city, { ...(query.category && { category: query.category }), ...(query.place && { place: query.place }), ...(stay && { stay }) });
         return ok(200, briefing, { principal });
       } catch (err) {
         if (err.statusCode === 502) return fail(502, err.message, { path: pathname });
@@ -374,18 +505,29 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
 
     // Price alerts / saved searches (owner-scoped by principal).
     if (pathname === '/v1/alerts') {
+      // Every watch needs an owner of its own: signed-out callers would share one,
+      // and could then read and delete each other's.
+      if (principal === 'anonymous') return fail(401, 'Sign in to save and manage price alerts');
+      if (throttled(writeLimiter, principal)) return;
       if (req.method === 'POST') {
         const body = await readJsonBody(req);
-        return ok(201, engine.createAlert(body.type, body, { principal }), { principal });
+        return ok(201, await engine.createAlert(body.type, body, { principal }), { principal });
       }
       if (req.method === 'DELETE') {
-        return ok(200, engine.deleteAlert(query.id, { principal }), { principal });
+        return ok(200, await engine.deleteAlert(query.id, { principal }), { principal });
       }
-      return ok(200, engine.listAlerts({ principal }), { principal });
+      return ok(200, await engine.listAlerts({ principal }), { principal });
     }
 
-    // Managed booking. Owner-scoped orders; aggregators are the merchant of
-    // record. /v1/orders is the collection, /v1/orders/<id> a single order.
+    // The app reports that a traveler followed an offer to the provider site.
+    if (pathname === '/v1/clicks') {
+      if (throttled(writeLimiter, `click:${rlKey}`)) return;
+      return ok(200, engine.recordClick(await readJsonBody(req)), { principal });
+    }
+
+    // Managed booking through suppliers, with owner-scoped orders. /v1/orders is
+    // the collection, /v1/orders/<id> a single order, and
+    // POST /v1/orders/<id>/cancellation quotes the refund before a DELETE.
     if (pathname === '/v1/orders' || pathname.startsWith('/v1/orders/')) {
       if (!bookingService) return fail(404, 'Booking is not enabled on this deployment', { path: pathname });
       // Orders carry PII (passenger names, contact) and must never be shared by
@@ -394,34 +536,46 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
       if (throttled(writeLimiter, principal)) return;
       if (pathname === '/v1/orders') {
         if (req.method === 'POST') {
-          const idem = idemKeyFor(principal);
-          if (replayIdempotent(idem)) return;
-          const body = await readJsonBody(req);
-          const order = await bookingService.createOrder(body, { principal, tier });
-          audit({ actor: principal, action: 'order.create', target: order.id, meta: { total: order.total } });
-          return okIdempotent(idem, 201, order, { principal });
+          return await once(principal, 201, { principal }, async (body, idem) => {
+            const order = await bookingService.createOrder(body, { principal, tier, idempotencyKey: idem });
+            audit({ actor: principal, action: 'order.create', target: order.id, meta: { total: order.total } });
+            return order;
+          });
         }
-        return ok(200, bookingService.listOrders({ principal }), { principal });
+        return ok(200, await bookingService.listOrders({ principal }), { principal });
       }
+      const [rawId, action, ...rest] = pathname.slice('/v1/orders/'.length).split('/');
+      if (action !== undefined && (action !== 'cancellation' || rest.length > 0)) return fail(404, 'Route not found', { path: pathname });
       let orderId;
       try {
-        orderId = decodeURIComponent(pathname.slice('/v1/orders/'.length));
+        orderId = decodeURIComponent(rawId);
       } catch {
         return fail(400, 'Invalid order id', { path: pathname });
       }
+      if (action) {
+        return ok(200, await bookingService.quoteCancellation(orderId, { principal }), { principal });
+      }
       if (req.method === 'DELETE') {
-        const cancelledOrder = await bookingService.cancelOrder(orderId, { principal });
+        const cancelledOrder = await bookingService.cancelOrder(orderId, { principal }, { quote: query.quote });
         audit({ actor: principal, action: 'order.cancel', target: orderId });
         return ok(200, cancelledOrder, { principal });
       }
-      return ok(200, bookingService.getOrder(orderId, { principal }), { principal });
+      return ok(200, await bookingService.getOrder(orderId, { principal }), { principal });
     }
 
     // Rate-limit per authenticated principal when available, else per client IP.
-    const clientKey = principal && principal !== 'anonymous' ? principal : clientIp(req, config.trustProxyHops);
+    // Daily provider limits also count a member's address, or every new account
+    // would come with an allowance of its own. An API key stands for itself.
+    const address = clientIp(req, config.trustProxyHops);
+    const visitor = principal === 'anonymous';
+    const caller = {
+      clientKey: visitor ? address : principal,
+      address: principal.startsWith('api-key:') ? null : address,
+      visitor
+    };
 
     if (pathname === '/v1/flights/calendar') {
-      const calendar = await engine.flexibleSearch('flights', query, { clientKey }, { flexDays: query.flex });
+      const calendar = await engine.flexibleSearch('flights', query, caller, { flexDays: query.flex });
       return ok(200, calendar, { principal });
     }
 
@@ -430,22 +584,26 @@ export async function handleRequest(req, res, { engine, brand, logger, config, o
       return fail(404, 'Route not found', { path: pathname, availableRoutes: advertisedRoutes });
     }
 
-    const data = await engine.search(type, query, { clientKey });
+    const data = await engine.search(type, query, caller);
+    // Airports are searched by code; the destination briefing needs the city.
+    if (type === 'flights') data.destinationCity = cityOfAirport(query.to);
     // Sign each offer so it can be booked without the client tampering with its
     // price or fabricating an offer (verified in bookingService.createOrder).
-    if (offerSecret && Array.isArray(data.offers)) {
-      for (const offer of data.offers) offer.lock = lockOffer(offerSecret, offer);
+    // `booking` tells the client what booking it here would mean: 'live', 'demo'
+    // (simulated), or null (not bookable here; use offer.deepLink when present).
+    for (const offer of Array.isArray(data.offers) ? data.offers : []) {
+      if (offerSecret) offer.lock = lockOffer(offerSecret, offer);
+      offer.booking = bookingService ? bookingService.modeFor(offer.type, offer) : null;
     }
     return ok(200, data, { principal });
   } catch (err) {
     const statusCode = err.statusCode || 500;
-    const publicMessage = statusCode >= 500 ? 'Unexpected error' : err.message;
     // On 5xx only expose details that were explicitly marked public; never the
     // raw internal err.details, which may carry implementation specifics.
     const publicDetails = statusCode >= 500 ? err.publicDetails : (err.publicDetails || err.details);
     if (statusCode === 429 && err.retryAfter) res.setHeader('Retry-After', String(err.retryAfter));
     logger?.warn('Request failed', { requestId: context.requestId, statusCode, error: err.message, details: err.details });
-    return fail(statusCode, publicMessage, publicDetails);
+    return fail(statusCode, publicMessage(err, statusCode), publicDetails);
   }
 }
 
@@ -466,6 +624,8 @@ function serviceIndex(brand, now = Date.now()) {
     endpoints: {
       app: '/app',
       admin: '/admin',
+      privacy: '/privacy',
+      terms: '/terms',
       health: '/health',
       readiness: '/ready',
       metrics: '/metrics',
@@ -473,17 +633,18 @@ function serviceIndex(brand, now = Date.now()) {
       signup: '/v1/auth/signup',
       login: '/v1/auth/login',
       me: '/v1/me',
+      myData: '/v1/me/export',
       flights: `/v1/flights/search?from=LAX&to=JFK&date=${depart}`,
       flightsCalendar: `/v1/flights/calendar?from=LAX&to=JFK&date=${depart}&flex=3`,
       hotels: `/v1/hotels/search?city=Las%20Vegas&checkin=${checkin}&checkout=${checkout}`,
       cars: `/v1/cars/search?city=Miami&date=${carDate}`,
-      priceHistory: '/v1/prices/history?type=flights&from=LAX&to=JFK',
+      priceHistory: `/v1/prices/history?type=flights&from=LAX&to=JFK&date=${depart}`,
       alerts: '/v1/alerts',
       orders: '/v1/orders',
       billing: '/v1/billing',
       loyalty: '/v1/loyalty',
       assistant: '/v1/assistant',
-      holidays: '/v1/holidays?country=US&year=2026',
+      holidays: `/v1/holidays?country=US&year=${depart.slice(0, 4)}`,
       concierge: '/v1/concierge?city=Lisbon',
       airport: '/v1/airport/info?code=LAX',
       tracking: '/v1/flights/live?icao24=4b1814'
@@ -527,7 +688,7 @@ function trustManifest(brand) {
       {
         id: 'price-context',
         promise: 'When we have enough history, we tell you how today’s price compares to the recent average.',
-        mechanism: 'priceContext appears once at least 3 samples exist for a search; demo prices are never recorded.'
+        mechanism: 'priceContext appears once at least 3 samples exist for the same trip, party, class, length, and month of travel; demo prices are never recorded.'
       },
       {
         id: 'honest-booking-totals',
@@ -536,13 +697,13 @@ function trustManifest(brand) {
       },
       {
         id: 'easy-cancellation',
-        promise: 'Cancelling a booking is as easy as making one, and any refund is shown to you.',
-        mechanism: 'DELETE /v1/orders/<id> from the Trips tab; order.cancellationPolicy is stated upfront and the refund is returned on cancel.'
+        promise: 'Cancelling a booking is as easy as making one, and any refund is shown to you before you confirm.',
+        mechanism: 'POST /v1/orders/<id>/cancellation quotes the refund and changes nothing; DELETE /v1/orders/<id>?quote=<quote> then cancels, both from the Trips tab. An order shows as cancelled only after the supplier confirms.'
       },
       {
         id: 'transparent-membership',
         promise: 'Membership benefits are concrete and disclosed, and you can cancel anytime.',
-        mechanism: 'Tier benefits (waived fees, loyalty multipliers, member rates) are published; POST /v1/billing/cancel downgrades immediately.'
+        mechanism: 'The only paid benefits are more loyalty points and, on the top tier, no service fee, both on bookings made here. Each plan shows its price and monthly renewal before you agree; POST /v1/billing/cancel ends it immediately.'
       },
       {
         id: 'assistive-ai-only',
@@ -551,20 +712,39 @@ function trustManifest(brand) {
       },
       {
         id: 'data-protection',
-        promise: 'Passwords are hashed and never stored in the clear, and we do not sell your data.',
-        mechanism: 'scrypt with a per-user salt via node:crypto; card data is handled by the payment provider, never by us.'
+        promise: 'Passwords are hashed and never stored in the clear, we do not sell your data, and you can download or delete what we hold about you.',
+        mechanism: 'scrypt with a per-user salt via node:crypto; card data is handled by the payment provider, never by us. GET /v1/me/export returns a copy of a member\'s data and POST /v1/me/delete removes it; /privacy says what each kind is for.'
       }
     ]
   };
+}
+
+// A 5xx message can carry internals, so it is masked unless the code that threw
+// it marked it as written for clients (err.expose).
+function publicMessage(err, statusCode) {
+  return statusCode >= 500 && !err.expose ? 'Unexpected error' : err.message;
+}
+
+// Parses the request target, or returns null when it (or the Host header) is not
+// valid. The path is always read as a path: a target such as "//name/health"
+// would otherwise be parsed as host "name", so it is refused instead of guessed.
+export function parseRequestUrl(req) {
+  if (req.url.startsWith('//')) return null;
+  try {
+    if (req.headers.host !== undefined) new URL(`http://${req.headers.host}`);
+    return new URL(req.url.startsWith('/') ? `http://localhost${req.url}` : req.url);
+  } catch {
+    return null;
+  }
 }
 
 export function wantsHtml(req) {
   return String(req.headers.accept || '').includes('text/html');
 }
 
-// True when a cookie-authenticated mutating request is same-origin or from an
-// allowed origin. No Origin header (non-browser clients) is treated as allowed;
-// SameSite=Lax is the primary browser defense.
+// True when a mutating request is same-origin or from an allowed origin. Browsers
+// send Origin with every POST and DELETE, so a request without one comes from
+// another kind of client and is let through.
 export function originAllowed(req, config) {
   const origin = req.headers.origin;
   if (!origin) return true;
@@ -594,6 +774,14 @@ function sessionCookie(token, config) {
   return parts.join('; ');
 }
 
+// Tells that this browser has signed in to an account before. Sent only to the
+// sign-in routes, and removed when the token is empty.
+function deviceCookie(token, config) {
+  const parts = [`${DEVICE_COOKIE}=${token}`, 'HttpOnly', 'SameSite=Lax', 'Path=/v1/auth', `Max-Age=${token ? DEVICE_TTL_MS / 1000 : 0}`];
+  if (config.cookieSecure) parts.push('Secure');
+  return parts.join('; ');
+}
+
 function clearCookie(config) {
   const parts = [`${SESSION_COOKIE}=`, 'HttpOnly', 'SameSite=Lax', 'Path=/', 'Max-Age=0'];
   if (config.cookieSecure) parts.push('Secure');
@@ -605,6 +793,7 @@ function clearCookie(config) {
 // front (TRUST_PROXY_HOPS); we then read the address the outermost trusted proxy
 // observed (the Nth entry from the right). With 0 hops (the default) the header
 // is ignored entirely and the socket address, which a client cannot forge, is used.
+// An IPv6 address counts as its /64 network (see addressKey).
 export function clientIp(req, trustProxyHops = 0) {
   if (trustProxyHops > 0) {
     const hops = String(req.headers['x-forwarded-for'] || '').split(',').map((h) => h.trim()).filter(Boolean);
@@ -612,10 +801,10 @@ export function clientIp(req, trustProxyHops = 0) {
       // Count trustProxyHops back from the right; if more hops are trusted than
       // present, every entry is from a trusted proxy so the leftmost is the client.
       const idx = Math.max(0, hops.length - trustProxyHops);
-      if (hops[idx]) return hops[idx];
+      if (hops[idx]) return addressKey(hops[idx]);
     }
   }
-  return req.socket?.remoteAddress || 'unknown';
+  return addressKey(req.socket?.remoteAddress || 'unknown');
 }
 
 function setHeaders(res, headers) {

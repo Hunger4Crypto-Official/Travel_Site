@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { ProviderBudget } from '../src/engine/providerBudget.js';
 import { MemoryCache } from '../src/utils/cache.js';
 import { MetricsRegistry } from '../src/observability/metrics.js';
 import { createLogger } from '../src/observability/logger.js';
@@ -191,9 +192,12 @@ test('normalizeOffer fills defaults and an id when none is given', () => {
   assert.equal(offer.affiliate, null);
   assert.equal(offer.score, null);
 
-  const full = normalizeOffer({ type: 'flights', provider: 'p', id: 'x', price: 1, title: 't', deepLink: 'http://l', affiliateId: 'aff', score: 5 });
+  const full = normalizeOffer({ type: 'flights', provider: 'p', id: 'x', price: 1, title: 't', deepLink: 'https://l', affiliateId: 'aff', score: 5 });
   assert.deepEqual(full.affiliate, { id: 'aff' });
-  assert.equal(full.deepLink, 'http://l');
+  assert.equal(full.deepLink, 'https://l');
+  for (const deepLink of ['http://l', 'javascript:alert(1)', '//l', 7]) {
+    assert.equal(normalizeOffer({ type: 'flights', provider: 'p', price: 1, deepLink }).deepLink, null);
+  }
 });
 
 // ---- ranking ---------------------------------------------------------------
@@ -300,4 +304,70 @@ test('providers report status and ignore unsupported verticals without calling o
   assert.equal(tp.supports('flights'), true);
   assert.equal(tp.supports('hotels'), false);
   assert.deepEqual(await tp.search('hotels', {}), []);
+});
+
+test('MemoryCache.remember loads a key once for everyone waiting and forgets failures', async () => {
+  let clock = 0;
+  const cache = new MemoryCache({ ttlMs: 100, now: () => clock });
+  let loads = 0;
+  const load = async () => { loads += 1; return { loads }; };
+
+  const [first, second] = await Promise.all([cache.remember('k', load), cache.remember('k', load)]);
+  assert.equal(loads, 1);
+  assert.equal(first, second);
+  assert.equal(await cache.remember('k', load), first);
+  clock = 101; // expired
+  assert.equal((await cache.remember('k', load)).loads, 2);
+
+  // null is a value worth remembering ("nothing found"); a failure is not.
+  assert.equal(await cache.remember('none', async () => null), null);
+  assert.equal(await cache.remember('none', load), null);
+  const failing = () => cache.remember('bad', async () => { throw new Error('down'); });
+  await assert.rejects(failing, /down/);
+  assert.equal((await cache.remember('bad', load)).loads, 3);
+});
+
+test('ProviderBudget counts per provider and UTC day, and keeps half back from background work', () => {
+  let clock = 0;
+  const budget = new ProviderBudget({ limitPerDay: 4, now: () => clock });
+  assert.equal(budget.take('a'), true);
+  assert.equal(budget.allowsBackground('a'), true);
+  assert.equal(budget.take('a'), true);
+  assert.equal(budget.allowsBackground('a'), false);
+  assert.equal(budget.take('a') && budget.take('a'), true);
+  assert.equal(budget.take('a'), false);
+  assert.equal(budget.take('b'), true); // its own allowance
+  clock = 86400000;
+  assert.equal(budget.take('a'), true); // a new day
+
+  const unlimited = new ProviderBudget();
+  assert.equal(unlimited.take('a') && unlimited.allowsBackground('a'), true);
+});
+
+test('ProviderBudget gives each client a part of the day, and keeps some back from visitors', () => {
+  let clock = 0;
+  const budget = new ProviderBudget({ limitPerDay: 40, clientPercent: 10, now: () => clock });
+  const takeAll = (caller) => { let taken = 0; while (budget.take('a', caller)) taken += 1; return taken; };
+  assert.equal(takeAll({ clients: ['ip1'], visitor: true }), 4);
+  assert.equal(budget.take('b', { clients: ['ip1'], visitor: true }), true); // counted per provider
+  // Another account on a used-up address gets nothing, and one that is over its own
+  // part cannot move to another address.
+  assert.equal(takeAll({ clients: ['user:1', 'ip1'] }), 0);
+  assert.equal(takeAll({ clients: ['user:1', 'ip2'] }), 4);
+  assert.equal(takeAll({ clients: ['user:1', 'ip3'] }), 0);
+  // However many visitors come, a quarter is left for members.
+  for (let i = 10; i < 30; i += 1) takeAll({ clients: [`ip${i}`], visitor: true });
+  assert.equal(budget.usedToday('a'), 30);
+  assert.equal(takeAll({ clients: ['user:2', 'ip40'] }), 4);
+  assert.equal(takeAll(), 6); // the total holds for everybody
+  clock = 86400000;
+  assert.equal(takeAll({ clients: ['ip1'], visitor: true }), 4);
+
+  // A small limit still lets everybody search once.
+  assert.equal(new ProviderBudget({ limitPerDay: 3, clientPercent: 10 }).take('a', { clients: ['x'], visitor: true }), true);
+});
+
+test('retryAfterSeconds covers the number of tokens asked for', () => {
+  assert.equal(new KeyedRateLimiter({ refillPerMinute: 120 }).retryAfterSeconds(14), 7);
+  assert.equal(new TokenBucketRateLimiter({ refillPerMinute: 60 }).retryAfterSeconds(3), 3);
 });

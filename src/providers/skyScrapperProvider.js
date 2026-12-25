@@ -1,5 +1,7 @@
 import { BaseProvider } from './baseProvider.js';
+import { apiRejection } from './apiRejection.js';
 import { normalizeOffer } from '../engine/normalizers.js';
+import { partySize } from '../engine/queryValidation.js';
 import { fetchJson } from '../utils/httpClient.js';
 
 const DEFAULT_BASE_URL = 'https://sky-scrapper.p.rapidapi.com';
@@ -69,6 +71,7 @@ export class SkyScrapperProvider extends BaseProvider {
       headers: this.headers()
     });
 
+    if (payload?.status === false) throw apiRejection('Sky-Scrapper', payload);
     const entries = Array.isArray(payload?.data) ? payload.data : [];
     const exact = entries.find((e) => String(e.skyId || '').toUpperCase() === cacheKey);
     const chosen = exact || entries[0];
@@ -96,7 +99,8 @@ export class SkyScrapperProvider extends BaseProvider {
       originEntityId: origin.entityId,
       destinationEntityId: destination.entityId,
       cabinClass: String(query.cabin || 'economy'),
-      adults: String(clampInt(query.adults, 1, 8, 1)),
+      // Children are priced as adults (see toOffer); the search takes 8 travelers.
+      adults: String(clampInt(partySize(query), 1, 8, 1)),
       sortBy: 'best', // ordering is irrelevant: the engine re-ranks by all-in total
       currency: this.currency,
       market: 'en-US',
@@ -112,7 +116,7 @@ export class SkyScrapperProvider extends BaseProvider {
     });
 
     if (payload && payload.status === false) {
-      throw new Error(`Sky-Scrapper error: ${describeApiError(payload)}`);
+      throw apiRejection('Sky-Scrapper', payload);
     }
     const itineraries = Array.isArray(payload?.data?.itineraries) ? payload.data.itineraries : [];
     return itineraries.slice(0, MAX_ITINERARIES)
@@ -149,11 +153,12 @@ export class SkyScrapperProvider extends BaseProvider {
       type: 'flights',
       provider: this.name,
       id: `sky-scrapper-${itinerary.id || segments.map((s) => `${s.carrier}${s.number}`).join('-')}`,
-      // Skyscanner display prices include taxes and fees: a comparable total.
-      price: { amount: total, total, currency: this.currency, estimated: false },
+      // Skyscanner display prices include taxes and fees: a comparable total. With
+      // children it is an estimate, because they were priced as adults.
+      price: { amount: total, total, currency: this.currency, estimated: Number(query.children) > 0 },
       freshness: 'live',
       title: `${route}${carrierName ? ` (${carrierName})` : ''}`,
-      deepLink: skyscannerDeepLink(itinerary, { from, to, date }, this.affiliateId),
+      deepLink: skyscannerDeepLink(itinerary, { from, to, date, returnDate: query.returnDate, travelers: partySize(query) }, this.affiliateId),
       affiliateId: this.affiliateId,
       details: {
         segments,
@@ -183,12 +188,12 @@ function directBookingUrl(itinerary) {
   return typeof url === 'string' && url.length > 0 ? url : null;
 }
 
-function buildSkyscannerSearchUrl({ from, to, date }) {
+function buildSkyscannerSearchUrl({ from, to, date, returnDate, travelers = 1 }) {
   const origin = String(from).toLowerCase();
   const destination = String(to).toLowerCase();
   const day = toYymmdd(date);
-  const path = day ? `${origin}/${destination}/${day}` : `${origin}/${destination}`;
-  return `https://www.skyscanner.net/transport/flights/${path}/`;
+  const path = [origin, destination, day, day && toYymmdd(returnDate)].filter(Boolean).join('/');
+  return `https://www.skyscanner.net/transport/flights/${path}/${travelers > 1 ? `?adultsv2=${travelers}` : ''}`;
 }
 
 // A YYYY-MM-DD(...) date reduces to Skyscanner's yymmdd path segment.
@@ -207,11 +212,4 @@ function clampInt(value, min, max, fallback) {
   const n = Number.parseInt(value, 10);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, n));
-}
-
-function describeApiError(payload) {
-  const message = Array.isArray(payload.message)
-    ? payload.message.map((m) => (typeof m === 'string' ? m : JSON.stringify(m))).join('; ')
-    : payload.message;
-  return message || 'request rejected';
 }

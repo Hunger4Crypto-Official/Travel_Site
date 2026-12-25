@@ -1,61 +1,133 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { writeJsonlAtomic } from './jsonlFile.js';
 
-const DEFAULT_TTL_MS = 86400000;
+export const IDEMPOTENCY_TTL_MS = 86400000;
 const DEFAULT_MAX_ENTRIES = 10000;
 
-// Short-lived cache of completed responses keyed by an idempotency fingerprint.
-// In-memory Map only: idempotency is a transient safety net against duplicate
-// client retries, so there is no file persistence to fail on. Following the
-// house idiom (OrderStore/AccountStore) it takes an injected clock, evicts the
-// oldest entry past maxEntries, and never throws during normal operation.
+// Deterministic, collision-resistant fingerprint of the four request facets.
+// The parts are length-prefixed before hashing so that no combination of
+// boundaries can collide (e.g. "a" + "bc" cannot alias "ab" + "c").
+export function idempotencyKey(principal, method, path, clientKey) {
+  const parts = [principal, method, path, clientKey];
+  const joined = parts.map((part) => {
+    const value = part == null ? '' : String(part);
+    return `${value.length}:${value}`;
+  }).join('|');
+  return createHash('sha256').update(joined).digest('hex');
+}
+
+// Binds a key to the request it was first used for.
+export function bodyFingerprint(body) {
+  return createHash('sha256').update(JSON.stringify(body ?? null)).digest('hex');
+}
+
+// Remembers each keyed request from the moment it starts, so a duplicate finds
+// it whether the first is still running or has finished:
+//   begin(key, fingerprint, owner)
+//                           -> { state: 'new' }          go ahead, it is yours
+//                              { state: 'in_progress', fingerprint, createdAt }
+//                              { state: 'done', fingerprint, statusCode, body }
+//   complete(key, statusCode, body)   keep the answer for later duplicates
+//   release(key)                      nothing happened; the key is free again
+//   removeOwner(owner)                forget that caller's keys, whose answers hold their data
+// This version is in memory with optional JSONL persistence, like OrderStore.
+// src/data/postgresStores.js implements the same surface over Postgres, which is
+// what makes it hold across several instances.
 export class IdempotencyStore {
-  constructor({ ttlMs = DEFAULT_TTL_MS, maxEntries = DEFAULT_MAX_ENTRIES, now = () => Date.now() } = {}) {
+  constructor({ filePath = null, ttlMs = IDEMPOTENCY_TTL_MS, maxEntries = DEFAULT_MAX_ENTRIES, now = () => Date.now() } = {}) {
+    this.filePath = filePath;
     this.ttlMs = ttlMs;
     this.maxEntries = maxEntries;
     this.now = now;
-    this.byKey = new Map();
+    this.byKey = new Map(); // insertion order is age order
+    this.lastPersistError = null;
+    this.loadFailed = false;
+    this.load();
   }
 
-  // Deterministic, collision-resistant fingerprint of the four request facets.
-  // The parts are length-prefixed before hashing so that no combination of
-  // boundaries can collide (e.g. "a" + "bc" cannot alias "ab" + "c").
-  keyFor(principal, method, path, idempotencyKey) {
-    const parts = [principal, method, path, idempotencyKey];
-    const joined = parts.map((part) => {
-      const value = part == null ? '' : String(part);
-      return `${value.length}:${value}`;
-    }).join('|');
-    return createHash('sha256').update(joined).digest('hex');
-  }
-
-  // Completed response for this key, or null when missing or expired. Expired
-  // entries are removed on access so the Map does not retain dead responses.
-  get(key) {
-    const entry = this.byKey.get(key);
-    if (!entry) return null;
-    if (entry.createdAt + this.ttlMs <= this.now()) {
-      this.byKey.delete(key);
-      return null;
+  load() {
+    if (!this.filePath || !existsSync(this.filePath)) return;
+    let raw;
+    try {
+      raw = readFileSync(this.filePath, 'utf8');
+    } catch (err) {
+      this.lastPersistError = err.message;
+      this.loadFailed = true;
+      return;
     }
-    return { statusCode: entry.statusCode, body: entry.body };
-  }
-
-  // Record a completed response, overwriting any prior entry for the key and
-  // evicting the oldest entry by createdAt once the cache exceeds maxEntries.
-  put(key, statusCode, body) {
-    this.byKey.set(key, { statusCode, body, createdAt: this.now() });
-    if (this.byKey.size > this.maxEntries) this.evictOldest();
-  }
-
-  evictOldest() {
-    let oldestKey = null;
-    let oldestAt = Infinity;
-    for (const [key, entry] of this.byKey) {
-      if (entry.createdAt < oldestAt) {
-        oldestAt = entry.createdAt;
-        oldestKey = key;
+    for (const line of raw.split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const { key, ...entry } = JSON.parse(line);
+        if (typeof key === 'string' && Number.isFinite(entry.createdAt)) this.byKey.set(key, entry);
+      } catch {
+        // A corrupt line loses one key, never the whole store.
       }
     }
-    if (oldestKey !== null) this.byKey.delete(oldestKey);
+  }
+
+  begin(key, fingerprint, owner = null) {
+    this.dropExpired();
+    const existing = this.byKey.get(key);
+    if (existing) {
+      const { owner: ignoredOwner, ...entry } = existing;
+      void ignoredOwner;
+      return entry;
+    }
+    this.byKey.set(key, { state: 'in_progress', fingerprint, owner, createdAt: this.now() });
+    if (this.byKey.size > this.maxEntries) this.evictOldest();
+    this.persist();
+    return { state: 'new' };
+  }
+
+  complete(key, statusCode, body) {
+    const entry = this.byKey.get(key);
+    if (!entry) return;
+    this.byKey.set(key, { ...entry, state: 'done', statusCode, body });
+    this.persist();
+  }
+
+  release(key) {
+    if (this.byKey.get(key)?.state !== 'in_progress') return;
+    this.byKey.delete(key);
+    this.persist();
+  }
+
+  removeOwner(owner) {
+    let removed = 0;
+    for (const [key, entry] of this.byKey) {
+      if (entry.owner === owner && this.byKey.delete(key)) removed += 1;
+    }
+    if (removed > 0) this.persist();
+    return removed;
+  }
+
+  dropExpired() {
+    const cutoff = this.now() - this.ttlMs;
+    for (const [key, entry] of this.byKey) {
+      if (entry.createdAt <= cutoff) this.byKey.delete(key);
+    }
+  }
+
+  // Prefer dropping a finished request: forgetting a running one would let its
+  // duplicate through.
+  evictOldest() {
+    let oldest = null;
+    for (const [key, entry] of this.byKey) {
+      if (entry.state === 'done') { oldest = key; break; }
+      oldest ??= key;
+    }
+    this.byKey.delete(oldest);
+  }
+
+  persist() {
+    if (!this.filePath || this.loadFailed) return;
+    try {
+      writeJsonlAtomic(this.filePath, [...this.byKey].map(([key, entry]) => ({ key, ...entry })));
+      this.lastPersistError = null;
+    } catch (err) {
+      this.lastPersistError = err.message;
+    }
   }
 }

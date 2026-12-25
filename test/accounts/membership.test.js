@@ -4,7 +4,6 @@ import {
   TIERS,
   getTier,
   tierRank,
-  hasMemberRates,
   benefitsFor,
   defaultTierId
 } from '../../src/accounts/membership.js';
@@ -14,7 +13,6 @@ test('TIERS holds exactly three tiers, cheapest first', () => {
   assert.deepEqual(TIERS.map((t) => t.id), ['free', 'silver', 'gold']);
   assert.deepEqual(TIERS.map((t) => t.priceMonthlyUsd), [0, 9.99, 24.99]);
   assert.deepEqual(TIERS.map((t) => t.name), ['Explorer', 'Voyager', 'Globetrotter']);
-  assert.deepEqual(TIERS.map((t) => t.memberRates), [false, true, true]);
   assert.deepEqual(TIERS.map((t) => t.loyaltyMultiplier), [1, 2, 3]);
 });
 
@@ -45,11 +43,10 @@ test('tierRank maps ids to their index and defaults unknown ids to 0', () => {
   assert.equal(tierRank(''), 0);
 });
 
-test('hasMemberRates is true only for paid tiers that grant member rates', () => {
-  assert.equal(hasMemberRates('free'), false);
-  assert.equal(hasMemberRates('silver'), true);
-  assert.equal(hasMemberRates('gold'), true);
-  assert.equal(hasMemberRates('platinum'), false);
+test('no tier sells a benefit that does not exist', () => {
+  const sold = TIERS.flatMap((tier) => tier.benefits).join(' ');
+  assert.doesNotMatch(sold, /member-only|member rate|support|concierge/i);
+  assert.ok(TIERS.every((tier) => !('memberRates' in tier)));
 });
 
 test('benefitsFor returns the tier benefits or an empty array for unknown ids', () => {
@@ -59,15 +56,12 @@ test('benefitsFor returns the tier benefits or an empty array for unknown ids', 
   assert.deepEqual(benefitsFor('platinum'), []);
 
   const silver = benefitsFor('silver');
-  assert.ok(silver.some((b) => b.toLowerCase().includes('member-only rates')));
   assert.ok(silver.some((b) => b.includes('2x loyalty points')));
-  assert.ok(silver.some((b) => b.toLowerCase().includes('priority support')));
 
   const gold = benefitsFor('gold');
   assert.ok(gold.some((b) => b.includes('Everything in Voyager')));
   assert.ok(gold.some((b) => b.includes('3x loyalty points')));
-  assert.ok(gold.some((b) => b.toLowerCase().includes('waived booking service fees')));
-  assert.ok(gold.some((b) => b.toLowerCase().includes('concierge')));
+  assert.ok(gold.some((b) => b.toLowerCase().includes('no service fee')));
 });
 
 test('defaultTierId is the free tier', () => {

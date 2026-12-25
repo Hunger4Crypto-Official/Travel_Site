@@ -13,6 +13,10 @@ function goodConfig(overrides = {}) {
     stripeWebhookSecret: 'whsec_example',
     allowedOrigins: ['https://example.com'],
     alertsWebhooksEnabled: false,
+    bookingEnabled: true,
+    loyaltyEnabled: true,
+    alertsEnabled: true,
+    databaseUrl: 'postgres://travel@db/travel',
     ...overrides
   };
 }
@@ -85,10 +89,21 @@ test('wildcard origin without accounts is allowed', () => {
   assert.equal(result.ok, true);
 });
 
-test('alerts webhooks enabled triggers hard requirement', () => {
-  const result = productionReadiness(goodConfig({ alertsWebhooksEnabled: true }));
-  assert.equal(result.ok, false);
-  assert.ok(result.issues.includes('ALERTS_WEBHOOKS_ENABLED in production requires an egress-restricted network (verify before enabling)'));
+test('alert webhooks may be enabled in production', () => {
+  // Delivery is limited to https and to checked public addresses (notifier.js).
+  assert.equal(productionReadiness(goodConfig({ alertsWebhooksEnabled: true })).ok, true);
+});
+
+test('production needs storage that survives a restart', () => {
+  const none = productionReadiness(goodConfig({ databaseUrl: null }));
+  assert.deepEqual(none.issues, ['DATABASE_URL must be set in production (or, for a single instance, ACCOUNTS_FILE, ORDERS_FILE, IDEMPOTENCY_FILE, LOYALTY_FILE, ALERTS_FILE)']);
+  // Only what is still missing is named, and a disabled feature needs nothing.
+  const partial = productionReadiness(goodConfig({ databaseUrl: null, accountsFile: 'a', idempotencyFile: 'i', loyaltyFile: 'l', alertsFile: 'w' }));
+  assert.match(partial.issues[0], /for a single instance, ORDERS_FILE\)/);
+  assert.equal(productionReadiness(goodConfig({ databaseUrl: null, accountsFile: 'a', idempotencyFile: 'i', loyaltyFile: 'l', ordersFile: 'o', alertsFile: 'w' })).ok, true);
+  // API key holders can save watches too, so watches need storage without accounts.
+  assert.match(productionReadiness(goodConfig({ databaseUrl: null, accountsEnabled: false, bookingEnabled: false })).issues[0], /ALERTS_FILE\)/);
+  assert.equal(productionReadiness(goodConfig({ databaseUrl: null, accountsEnabled: false, bookingEnabled: false, alertsEnabled: false })).ok, true);
 });
 
 test('assertProductionReady throws on bad config', () => {
@@ -100,4 +115,12 @@ test('assertProductionReady throws on bad config', () => {
 
 test('assertProductionReady does not throw on good config', () => {
   assert.doesNotThrow(() => assertProductionReady(goodConfig()));
+});
+
+test('half an email setup triggers an issue', () => {
+  const email = { resendApiKey: 're_x', emailFrom: 'club@example.com', appUrl: 'https://club.example' };
+  assert.equal(productionReadiness(goodConfig(email)).ok, true);
+  for (const missing of Object.keys(email)) {
+    assert.match(productionReadiness(goodConfig({ ...email, [missing]: null })).issues.join(), /RESEND_API_KEY, EMAIL_FROM, and APP_URL/, missing);
+  }
 });

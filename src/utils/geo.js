@@ -18,6 +18,12 @@ export function resolveCityCode(value) {
   return cityToCode.get(trimmed.toLowerCase()) || null;
 }
 
+// The city an airport code stands for, or null when the dataset does not list it.
+export function cityOfAirport(code) {
+  const wanted = String(code).trim().toUpperCase();
+  return airports.find((airport) => airport.iata === wanted || airport.icao === wanted)?.city ?? null;
+}
+
 export function knownCityCount() {
   return cityToCode.size;
 }

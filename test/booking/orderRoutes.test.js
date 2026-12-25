@@ -66,7 +66,11 @@ test('a signed-in member books, lists, fetches, and cancels', async () => {
     assert.equal(list.data.count, 1);
     const one = await (await fetch(`${base}/v1/orders/${id}`, { headers: { cookie } })).json();
     assert.equal(one.data.id, id);
-    const cancelled = await fetch(`${base}/v1/orders/${id}`, { method: 'DELETE', headers: { cookie } });
+    // One request alone never cancels: the refund is shown first.
+    assert.equal((await fetch(`${base}/v1/orders/${id}`, { method: 'DELETE', headers: { cookie } })).status, 409);
+    const quote = await (await fetch(`${base}/v1/orders/${id}/cancellation`, { method: 'POST', headers: { cookie } })).json();
+    assert.equal(quote.data.orderId, id);
+    const cancelled = await fetch(`${base}/v1/orders/${id}?quote=${quote.data.quote}`, { method: 'DELETE', headers: { cookie } });
     assert.equal((await cancelled.json()).data.status, 'cancelled');
   });
 });
@@ -78,6 +82,7 @@ test('one member cannot see or cancel another member order (owner-scoped)', asyn
     const bob = await signIn(base, 'bob@example.com');
     assert.equal((await fetch(`${base}/v1/orders/${created.data.id}`, { headers: { cookie: bob } })).status, 404);
     assert.equal((await fetch(`${base}/v1/orders/${created.data.id}`, { method: 'DELETE', headers: { cookie: bob } })).status, 404);
+    assert.equal((await fetch(`${base}/v1/orders/${created.data.id}/cancellation`, { method: 'POST', headers: { cookie: bob } })).status, 404);
     assert.equal((await (await fetch(`${base}/v1/orders`, { headers: { cookie: bob } })).json()).data.count, 0);
   });
 });
@@ -150,6 +155,14 @@ test('the method gate enforces each order route verb set and the index advertise
     const postItem = await fetch(`${base}/v1/orders/abc`, { method: 'POST' });
     assert.equal(postItem.status, 405);
     assert.equal(postItem.headers.get('allow'), 'GET, DELETE, OPTIONS');
+    const getQuote = await fetch(`${base}/v1/orders/abc/cancellation`);
+    assert.equal(getQuote.status, 405);
+    assert.equal(getQuote.headers.get('allow'), 'POST, OPTIONS');
+    const cookie = await signIn(base);
+    for (const method of ['GET', 'DELETE']) {
+      assert.equal((await fetch(`${base}/v1/orders/abc/other`, { method, headers: { cookie } })).status, 404);
+      assert.equal((await fetch(`${base}/v1/orders/abc/cancellation/more`, { method, headers: { cookie } })).status, 404);
+    }
     const index = await (await fetch(`${base}/`, { headers: { accept: 'application/json' } })).json();
     assert.equal(index.data.endpoints.orders, '/v1/orders');
   });

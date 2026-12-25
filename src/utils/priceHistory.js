@@ -1,4 +1,5 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { searchDefaults } from '../engine/queryValidation.js';
 
 const DEFAULT_MAX_ENTRIES = 5000;
 const DEFAULT_WINDOW_MS = 30 * 86400000; // 30 days
@@ -85,32 +86,44 @@ export class PriceHistoryStore {
   }
 }
 
-// Builds the stable history key for a search: flights aggregate per route,
-// hotels per city + stay length (a 2-night and a 5-night total are not
-// comparable), cars per city. Other verticals have no meaningful price.
+// Builds the history key for a search. Two prices are only compared when they
+// are for the same thing, so the key holds everything that moves a total: party
+// size, trip shape, class, length, and the month of travel. The party is part of
+// the key, rather than divided out, because some sources quote one traveler's
+// fare and others the whole party's. Entries written under an older, coarser key
+// match nothing any more and age out of the store.
 export function priceHistoryKey(type, query = {}) {
+  const text = (field, fallback = '') => String(query[field] ?? '').trim().replace(/\s+/g, ' ') || fallback;
+  const count = (field) => String(Number(text(field, searchDefaults[field])));
+  const party = `${count('adults')}a${count('children')}c`;
+
   if (type === 'flights') {
-    const from = String(query.from || '').trim().toUpperCase();
-    const to = String(query.to || '').trim().toUpperCase();
-    return from && to ? `${from}-${to}` : null;
+    const from = text('from').toUpperCase();
+    const to = text('to').toUpperCase();
+    if (!from || !to) return null;
+    const trip = text('returnDate') ? 'return' : 'oneway';
+    return [`${from}-${to}`, trip, text('cabin', searchDefaults.cabin).toLowerCase(), party, travelMonth(text('date'))].join('|');
   }
+  const city = text('city').toLowerCase();
   if (type === 'hotels') {
-    const city = String(query.city || '').trim().toLowerCase();
     if (!city) return null;
-    return `${city}|${stayNights(query.checkin, query.checkout)}`;
+    const place = [city, text('cityCode').toUpperCase()].filter(Boolean).join('/');
+    return [place, days(text('checkin'), text('checkout'), 'n'), `${count('rooms')}r`, party, travelMonth(text('checkin'))].join('|');
   }
   if (type === 'cars') {
-    const city = String(query.city || '').trim().toLowerCase();
-    return city || null;
+    if (!city) return null;
+    return [city, days(text('date'), text('dropoff'), 'd'), travelMonth(text('date'))].join('|');
   }
-  return null;
+  return null; // other verticals have no meaningful price
 }
 
-function stayNights(checkin, checkout) {
-  const start = Date.parse(`${checkin}T00:00:00Z`);
-  const end = Date.parse(`${checkout}T00:00:00Z`);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 'any';
-  return `${Math.round((end - start) / 86400000)}n`;
+function travelMonth(date) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date.slice(0, 7) : 'any';
+}
+
+function days(start, end, unit) {
+  const length = Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000);
+  return length > 0 ? `${length}${unit}` : 'any';
 }
 
 function round2(value) {

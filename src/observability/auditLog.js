@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { writeJsonlAtomic } from '../utils/jsonlFile.js';
 
 const DEFAULT_MAX_ENTRIES = 5000;
 const SECRET_KEY = /pass|secret|token|authorization|key|cookie/i;
@@ -18,6 +19,7 @@ export class AuditLog {
     this.idFactory = idFactory;
     this.byId = new Map();
     this.lastPersistError = null;
+    this.loadFailed = false;
     this.load();
   }
 
@@ -28,6 +30,7 @@ export class AuditLog {
       raw = readFileSync(this.filePath, 'utf8');
     } catch (err) {
       this.lastPersistError = err.message;
+      this.loadFailed = true;
       return;
     }
     const loaded = [];
@@ -80,10 +83,11 @@ export class AuditLog {
   }
 
   persist() {
-    if (!this.filePath) return;
+    // A file that exists but could not be read at startup is never replaced: it
+    // still holds the real records and this store does not.
+    if (!this.filePath || this.loadFailed) return;
     try {
-      const body = [...this.byId.values()].map((event) => JSON.stringify(event)).join('\n');
-      writeFileSync(this.filePath, body ? `${body}\n` : '');
+      writeJsonlAtomic(this.filePath, [...this.byId.values()], { flush: false });
       this.lastPersistError = null;
     } catch (err) {
       this.lastPersistError = err.message;

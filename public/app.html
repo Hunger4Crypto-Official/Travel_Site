@@ -13,7 +13,7 @@
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <title>THE Travel Club</title>
 <style>
-  :root {
+  :root { color-scheme:dark;
     --bg:#0b1020; --bg2:#0f1630; --card:rgba(255,255,255,0.05); --card-border:rgba(255,255,255,0.10);
     --ink:#eef2ff; --muted:#9aa6c8; --brand:#3987e5; --brand2:#199e70; --gold:#c98500; --danger:#e5484d;
     --radius:18px; --shadow:0 12px 40px rgba(0,0,0,0.45); --safe-b:env(safe-area-inset-bottom,0px);
@@ -35,39 +35,48 @@
   .brand { font-weight:700; letter-spacing:0.2px; }
   .brand small { display:block; font-weight:500; color:var(--muted); font-size:11px; letter-spacing:0.3px; }
   .spacer { flex:1; }
-  .chip { border:1px solid var(--card-border); background:var(--card); color:var(--ink); border-radius:999px; padding:7px 12px; font-size:13px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:7px; }
+  .chip { text-decoration:none; border:1px solid var(--card-border); background:var(--card); color:var(--ink); border-radius:999px; padding:7px 12px; font-size:13px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:7px; }
   .chip .dot { width:8px; height:8px; border-radius:50%; background:var(--muted); }
   .chip.on .dot { background:var(--brand2); box-shadow:0 0 8px var(--brand2); }
   main { flex:1; padding:18px 16px 108px; }
-  h2.view-title { margin:4px 2px 14px; font-size:22px; letter-spacing:0.2px; }
+  .view-title { margin:4px 2px 14px; font-size:22px; letter-spacing:0.2px; }
   .sub { color:var(--muted); font-size:13px; margin:-8px 2px 16px; }
   .card { background:var(--card); border:1px solid var(--card-border); border-radius:var(--radius); padding:16px; box-shadow:var(--shadow); }
   .card + .card { margin-top:12px; }
+  .card-title { font-size:15px; font-weight:700; margin:0 0 8px; }
   label { display:block; font-size:12px; color:var(--muted); margin:0 0 5px 2px; font-weight:600; letter-spacing:0.2px; }
   input, select {
     width:100%; padding:13px 14px; border-radius:13px; border:1px solid var(--card-border);
-    background:rgba(255,255,255,0.04); color:var(--ink); font-size:16px; outline:none; -webkit-appearance:none;
+    background:rgba(255,255,255,0.04); color:var(--ink); font-size:16px; -webkit-appearance:none;
   }
-  input:focus, select:focus { border-color:var(--brand); box-shadow:0 0 0 3px rgba(57,135,229,0.25); }
   .row { display:flex; gap:10px; } .row > * { flex:1; }
-  .field { margin-bottom:12px; }
+  .field { margin-bottom:12px; min-width:0; }
+  .help { color:var(--muted); font-size:12px; margin:5px 2px 0; }
+  .form-error { color:#ffb3b5; font-size:14px; }
+  .form-error:not(:empty) { margin:0 2px 10px; }
+  fieldset { border:0; padding:0; margin:0 0 4px; min-width:0; } legend { font-weight:700; font-size:14px; padding:0; margin:0 0 8px 2px; }
+  .notice { border-left:3px solid var(--gold); padding:2px 0 2px 12px; margin:0 4px 10px; font-size:13px; }
+  .btn, .chip { position:relative; }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  :focus-visible { outline:3px solid #8fb6ff; outline-offset:2px; } h1:focus,h2:focus,.quiet:focus { outline:none; }
   .seg { display:flex; gap:6px; background:rgba(255,255,255,0.04); border:1px solid var(--card-border); border-radius:14px; padding:5px; margin-bottom:16px; }
   .seg button { flex:1; border:0; background:transparent; color:var(--muted); padding:10px; border-radius:10px; font-weight:700; font-size:14px; cursor:pointer; }
-  .seg button.on { background:linear-gradient(180deg,var(--brand),#2f6fc4); color:#fff; box-shadow:0 6px 16px rgba(57,135,229,0.35); }
-  button.btn { width:100%; border:0; border-radius:14px; padding:15px; font-size:16px; font-weight:700; cursor:pointer; color:#fff;
-    background:linear-gradient(180deg,var(--brand),#2f6fc4); box-shadow:0 10px 24px rgba(57,135,229,0.35); }
-  button.btn.alt { background:linear-gradient(180deg,var(--brand2),#137a56); box-shadow:0 10px 24px rgba(25,158,112,0.32); }
-  button.btn.ghost { background:transparent; border:1px solid var(--card-border); color:var(--ink); box-shadow:none; }
-  button.btn.danger { background:transparent; border:1px solid rgba(229,72,77,0.5); color:#ff9ea1; box-shadow:none; }
+  .seg button[aria-pressed=true] { background:linear-gradient(180deg,#2f74d0,#2560ad); color:#fff; box-shadow:0 6px 16px rgba(57,135,229,0.35); }
+  .btn { display:block; width:100%; border:0; border-radius:14px; padding:15px; font:inherit; font-size:16px; font-weight:700; cursor:pointer; color:#fff; text-align:center; text-decoration:none;
+    background:linear-gradient(180deg,#2f74d0,#2560ad); box-shadow:0 10px 24px rgba(57,135,229,0.35); }
+  .btn.alt { background:linear-gradient(180deg,#14805a,#0f6a4a); box-shadow:0 10px 24px rgba(25,158,112,0.32); }
+  .btn.ghost { background:transparent; border:1px solid var(--card-border); color:var(--ink); box-shadow:none; }
+  .btn.danger { background:transparent; border:1px solid rgba(229,72,77,0.5); color:#ff9ea1; box-shadow:none; }
   button:disabled { opacity:0.5; }
   .offer { display:flex; align-items:center; gap:12px; }
   .offer .info { flex:1; min-width:0; }
-  .offer .title { font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .offer .title { font-weight:700; font-size:15px; margin:0; overflow-wrap:anywhere; }
   .offer .meta { color:var(--muted); font-size:12px; margin-top:3px; }
-  .price { text-align:right; }
+  .price { text-align:right; max-width:45%; }
   .price .amt { font-weight:800; font-size:19px; }
   .price .cur { color:var(--muted); font-size:11px; }
   .badge { display:inline-block; font-size:10px; font-weight:800; letter-spacing:0.4px; text-transform:uppercase; padding:3px 8px; border-radius:999px; border:1px solid var(--card-border); color:var(--muted); }
+  .badge.demo { color:#ffd38a; border-color:rgba(255,190,92,0.6); }
   .badge.live { color:#7ee0b6; border-color:rgba(25,158,112,0.5); }
   .badge.best { color:#cfe0ff; border-color:rgba(57,135,229,0.6); background:rgba(57,135,229,0.12); }
   .tier { font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.5px; padding:4px 10px; border-radius:999px; }
@@ -85,31 +94,36 @@
     backdrop-filter:blur(16px); border-top:1px solid var(--card-border);
   }
   nav.tabbar .inner { display:flex; gap:6px; width:100%; max-width:520px; }
-  nav.tabbar button { flex:1; border:0; background:transparent; color:var(--muted); font-size:11px; font-weight:700; padding:6px 4px; cursor:pointer; border-radius:12px; }
-  nav.tabbar button .ic { display:block; font-size:20px; line-height:1.2; }
-  nav.tabbar button.on { color:var(--ink); }
-  nav.tabbar button.on .ic { filter:drop-shadow(0 4px 10px rgba(57,135,229,0.6)); }
+  nav.tabbar a { text-align:center; text-decoration:none; flex:1; border:0; background:transparent; color:var(--muted); font-size:11px; font-weight:700; padding:6px 4px; cursor:pointer; border-radius:12px; }
+  nav.tabbar a .ic { display:block; font-size:20px; line-height:1.2; }
+  nav.tabbar a[aria-current] { color:var(--ink); }
+  nav.tabbar a[aria-current] .ic { filter:drop-shadow(0 4px 10px rgba(57,135,229,0.6)); }
   .empty { text-align:center; color:var(--muted); padding:40px 10px; }
   .wx-row { display:flex; gap:8px; overflow-x:auto; padding:2px; -webkit-overflow-scrolling:touch; scrollbar-width:none; }
   .wx-row::-webkit-scrollbar { display:none; }
-  .wx { flex:none; min-width:76px; text-align:center; padding:10px 8px; border:1px solid var(--card-border); border-radius:14px; background:rgba(255,255,255,0.03); }
+  .wx { position:relative; flex:none; min-width:76px; text-align:center; padding:10px 8px; border:1px solid var(--card-border); border-radius:14px; background:rgba(255,255,255,0.03); }
   .wx .d { font-size:11px; color:var(--muted); font-weight:700; letter-spacing:0.3px; text-transform:uppercase; }
   .wx .i { font-size:22px; line-height:1.5; }
   .wx .t { font-size:13px; font-weight:700; }
   .wx .t span { color:var(--muted); font-weight:500; }
+  .wx small { display:block; color:var(--muted); font-size:11px; }
+  .wx.stay { border-color:#7ee0b6; } .wx.stay small.mark { color:#7ee0b6; font-weight:700; }
   .place { display:flex; align-items:center; gap:10px; padding:10px 0; border-top:1px solid var(--card-border); }
   .place:first-of-type { border-top:0; padding-top:2px; }
-  .place .nm { flex:1; min-width:0; font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .place .nm small { display:block; color:var(--muted); font-weight:500; font-size:11px; text-transform:capitalize; }
+  .place .nm { flex:1; min-width:0; font-weight:600; font-size:14px; overflow-wrap:anywhere; }
+  .place .nm small { display:block; color:var(--muted); font-weight:500; font-size:11px; } .place .nm small.kind { text-transform:capitalize; }
   .attribution { color:var(--muted); font-size:10.5px; text-align:center; margin:14px 6px 0; line-height:1.6; }
-  .toast { position:fixed; left:50%; bottom:calc(96px + var(--safe-b)); transform:translateX(-50%); background:#161f3d; border:1px solid var(--card-border); color:var(--ink); padding:12px 16px; border-radius:12px; box-shadow:var(--shadow); max-width:90%; z-index:50; font-size:14px; }
-  .sheet-bg { position:fixed; inset:0; background:rgba(4,7,16,0.6); z-index:40; display:flex; align-items:flex-end; justify-content:center; }
-  .sheet { width:100%; max-width:520px; background:var(--bg2); border-top-left-radius:22px; border-top-right-radius:22px; border:1px solid var(--card-border); border-bottom:0; padding:18px 16px calc(24px + var(--safe-b)); max-height:92vh; overflow:auto; }
-  .sheet .grab { width:44px; height:5px; border-radius:3px; background:var(--card-border); margin:2px auto 14px; }
+  .toast { position:fixed; left:50%; bottom:calc(96px + var(--safe-b)); transform:translateX(-50%); background:#161f3d; border:1px solid var(--card-border); color:var(--ink); padding:12px 16px; border-radius:12px; box-shadow:var(--shadow); width:max-content; max-width:90%; z-index:50; font-size:14px; }
+  .toast:empty { padding:0; border:0; box-shadow:none; }
+  dialog.sheet { width:100%; max-width:520px; margin:auto auto 0; background:var(--bg2); color:var(--ink); border-radius:22px 22px 0 0; border:1px solid var(--card-border); border-bottom:0; padding:0; max-height:92vh; overflow:auto; }
+  dialog.sheet::backdrop { background:rgba(4,7,16,0.6); }
+  .sheet-body { padding:18px 16px calc(24px + var(--safe-b)); }
+  .sheet-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; }
   .kv { display:flex; justify-content:space-between; padding:7px 0; font-size:14px; }
   .kv.total { border-top:1px solid var(--card-border); margin-top:6px; padding-top:12px; font-weight:800; font-size:17px; }
   .save { color:#7ee0b6; font-size:12px; font-weight:700; }
-  a.link { color:#8fb6ff; text-decoration:none; }
+  a.link { color:#8fb6ff; }
+  .links { text-align:center; font-size:13px; margin:16px 0 0; }
   @media (prefers-reduced-motion: no-preference) {
     main > * { animation:rise .35s ease both; }
     @keyframes rise { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
@@ -124,194 +138,431 @@
     <div class="logo" aria-hidden="true"></div>
     <div class="brand">THE Travel Club<small>Travel Happier Everywhere</small></div>
     <div class="spacer"></div>
-    <button class="chip" id="acctChip" onclick="go('account')"><span class="dot"></span><span id="acctLabel">Sign in</span></button>
+    <a class="chip" id="acctChip" href="#account"><span class="dot" aria-hidden="true"></span><span id="acctLabel">Sign in</span></a>
   </header>
   <main id="view"><div class="empty">Loading...</div></main>
-  <nav class="tabbar"><div class="inner">
-    <button id="tab-search" onclick="go('search')"><span class="ic">&#128269;</span>Search</button>
-    <button id="tab-trips" onclick="go('trips')"><span class="ic">&#9992;</span>Trips</button>
-    <button id="tab-concierge" onclick="go('concierge')"><span class="ic">&#129517;</span>Concierge</button>
-    <button id="tab-account" onclick="go('account')"><span class="ic">&#128100;</span>Account</button>
+  <nav class="tabbar" aria-label="Main"><div class="inner">
+    <a id="tab-search" href="#search"><span class="ic" aria-hidden="true">&#128269;</span>Search</a>
+    <a id="tab-trips" href="#trips"><span class="ic" aria-hidden="true">&#9992;</span>Trips</a>
+    <a id="tab-concierge" href="#concierge"><span class="ic" aria-hidden="true">&#129517;</span>Concierge</a>
+    <a id="tab-account" href="#account"><span class="ic" aria-hidden="true">&#128100;</span>Account</a>
   </div></nav>
 </div>
+<div id="toast" class="toast" role="status"></div>
 
 <script>
 "use strict";
-const state = { view:'search', me:null, type:'flights', offers:[], lastQuery:null, assistant:{enabled:false}, concierge:null, conciergeCity:'', conciergeCategory:'see' };
+const state = { view:'search', me:null, offline:false, type:'flights', offers:[], found:null, lastQuery:null, searchId:0, assistant:{enabled:false}, conciergeOff:false, returnTo:null };
 
+/* ---------- Helpers ---------- */
 function el(html){ const t=document.createElement('template'); t.innerHTML=html.trim(); return t.content.firstChild; }
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function money(p){ if(!p||p.total==null) return 'n/a'; return (p.currency||'USD')+' '+Number(p.total).toLocaleString(undefined,{maximumFractionDigits:2}); }
-function toast(msg){ const old=document.querySelector('.toast'); if(old) old.remove(); const t=el('<div class="toast">'+esc(msg)+'</div>'); document.body.appendChild(t); setTimeout(()=>t.remove(),3200); }
 function isoAhead(d){ return new Date(Date.now()+d*86400000).toISOString().slice(0,10); }
+function day(iso){ try{ return new Date(iso+'T12:00:00Z').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}); }catch{ return iso; } }
+function days(from,to){ return [from,to].filter((d,i,all)=>d&&all.indexOf(d)===i).map(day).join(' to '); }
+function q(id){ const e=document.getElementById(id); return e?e.value.trim():''; }
+function clear(v){ v.innerHTML=''; return v; }
+
+// Everything behind an open sheet is unavailable to screen readers, so a message
+// goes into the topmost sheet when there is one.
+let toastTimer;
+function toast(msg){
+  const box=[...document.querySelectorAll('dialog[open] .toast')].pop()||document.getElementById('toast');
+  box.textContent=msg; clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>{ box.textContent=''; },Math.max(5000,msg.length*80));
+}
+
+// Names one booking or subscription attempt, so that sending it again (a double
+// tap, a dropped connection) returns the first result instead of a second order.
+// getRandomValues also works on plain http, where randomUUID does not exist.
+function requestKey(){ return Array.from(crypto.getRandomValues(new Uint8Array(16)), b=>b.toString(16).padStart(2,'0')).join(''); }
 
 async function api(path, opts){
   opts=opts||{}; const init={ method:opts.method||'GET', headers:{} };
+  if(opts.key) init.headers['idempotency-key']=opts.key;
+  if(opts.keepalive) init.keepalive=true;
   if(opts.body!==undefined){ init.headers['content-type']='application/json'; init.body=JSON.stringify(opts.body); }
-  const res=await fetch(path, init);
-  let json=null; try{ json=await res.json(); }catch(e){}
+  let res; try{ res=await fetch(path, init); }catch{ throw Object.assign(new Error('No connection. Check your network and try again.'),{offline:true}); }
+  let json=null; try{ json=await res.json(); }catch{}
   if(!res.ok){ const m=json&&json.error&&json.error.message?json.error.message:('Request failed ('+res.status+')'); const err=new Error(m); err.status=res.status; throw err; }
   return json?json.data:null;
 }
 
-async function boot(){
-  try{ state.me=await api('/v1/me'); }catch(e){ state.me=null; }
-  try{ state.assistant=await api('/v1/assistant'); }catch(e){ state.assistant={enabled:false}; }
-  if('serviceWorker' in navigator){ navigator.serviceWorker.register('/sw.js').catch(()=>{}); }
-  go(state.view);
+/* ---------- Building blocks ---------- */
+// `label`, `attrs`, and `help` go into the page as they are: escape any value in them.
+function field(id,label,attrs,help){
+  return el('<div class="field"><label for="'+id+'">'+label+'</label><input id="'+id+'" '+(attrs||'')+(help?' aria-describedby="'+id+'_help"':'')+'>'+(help?'<div class="help" id="'+id+'_help">'+help+'</div>':'')+'</div>');
 }
-function go(view){ state.view=view; render(); window.scrollTo(0,0); }
+function numberPicker(id,label,min,max,value){
+  let options=''; for(let n=min;n<=max;n++) options+='<option'+(String(n)===String(value)?' selected':'')+'>'+n+'</option>';
+  return el('<div class="field"><label for="'+id+'">'+label+'</label><select id="'+id+'">'+options+'</select></div>');
+}
+function row(...parts){ const r=el('<div class="row"></div>'); parts.forEach(p=>r.appendChild(p)); return r; }
+function card(title){ const c=el('<section class="card"></section>'); if(title) c.appendChild(el('<h2 class="card-title">'+title+'</h2>')); return c; }
+function sub(html,style){ return el('<div class="sub" style="'+(style===undefined?'margin:0':style)+'">'+html+'</div>'); }
+function button(label,cls,onclick){ const b=el('<button type="button" class="btn '+cls+'" style="margin-top:12px">'+label+'</button>'); b.onclick=onclick; return b; }
+// A form that cannot be sent twice at once and says what went wrong next to its button.
+function form(parts,label,busy,submit,cls){
+  const f=el('<form></form>'), error=el('<div class="form-error" role="alert"></div>'), send=el('<button class="btn '+(cls||'')+'">'+label+'</button>');
+  parts.concat(error,send).forEach(p=>f.appendChild(p));
+  f.onsubmit=async(event)=>{
+    event.preventDefault(); if(send.disabled) return;
+    send.disabled=true; send.textContent=busy; error.textContent='';
+    try{ await submit(); }catch(e){ error.textContent=e.message; }
+    send.disabled=false; send.textContent=label;
+  };
+  return f;
+}
+// One of a few options. Choosing redraws the view, so focus is put back afterwards.
+function choices(name,label,options,current,pick){
+  const seg=el('<div class="seg" role="group" aria-label="'+label+'"></div>');
+  options.forEach(([value,text])=>{
+    const b=el('<button type="button" id="'+name+'-'+value+'" aria-pressed="'+(value===current)+'">'+text+'</button>');
+    b.onclick=()=>{ pick(value); const again=document.getElementById(name+'-'+value); if(again) again.focus(); };
+    seg.appendChild(b);
+  });
+  return seg;
+}
+// A native dialog: the browser keeps focus inside it, closes it on Escape, and
+// returns focus to where it was.
+let sheetCount=0;
+function openSheet(title){
+  const id='sheet'+(++sheetCount);
+  const dialog=el('<dialog class="sheet" aria-labelledby="'+id+'"></dialog>'), sheet=el('<div class="sheet-body"></div>');
+  const head=el('<div class="sheet-head"></div>'), close=el('<button type="button" class="chip">Close</button>');
+  close.onclick=()=>dialog.close();
+  head.appendChild(el('<h2 class="view-title" id="'+id+'" tabindex="-1" autofocus style="margin-top:0">'+esc(title)+'</h2>')); head.appendChild(close);
+  sheet.appendChild(head); dialog.appendChild(sheet); dialog.appendChild(el('<div class="toast" role="status"></div>'));
+  dialog.onclick=(e)=>{ if(e.target===dialog) dialog.close(); };
+  dialog.onclose=()=>dialog.remove();
+  document.body.appendChild(dialog); dialog.showModal();
+  return {dialog,sheet};
+}
+function closeSheets(){ document.querySelectorAll('dialog[open]').forEach(d=>d.close()); }
+
+/* ---------- Views and addresses ---------- */
+const VIEWS={
+  search:{title:'Search',draw:renderSearch}, trips:{title:'My trips',draw:renderTrips},
+  concierge:{title:'Trip concierge',draw:renderConcierge}, account:{title:'Account',draw:renderAccount}
+};
+// Every view has its own address (#trips, #concierge?city=Lisbon), so Back,
+// bookmarks, and links work.
+function route(){
+  const [name,query]=location.hash.slice(1).split('?');
+  return { view:Object.hasOwn(VIEWS,name)?name:'search', params:new URLSearchParams(query||'') };
+}
+function go(target){ if(location.hash==='#'+target) navigated(); else location.hash=target; }
+// Changes the address without a new step in the history.
+function swap(target){ history.replaceState(null,'','#'+target); render(); }
+function navigated(){
+  closeSheets(); render(); window.scrollTo(0,0);
+  const heading=document.querySelector('main h1'); if(heading) heading.focus();
+}
 function setTabs(){
-  ['search','trips','concierge','account'].forEach(v=>{ const b=document.getElementById('tab-'+v); if(b) b.classList.toggle('on', state.view===v); });
+  Object.keys(VIEWS).forEach(v=>{ const tab=document.getElementById('tab-'+v); if(state.view===v) tab.setAttribute('aria-current','page'); else tab.removeAttribute('aria-current'); });
   const label=document.getElementById('acctLabel'), chip=document.getElementById('acctChip');
   if(state.me){ label.textContent=state.me.email.split('@')[0]; chip.classList.add('on'); } else { label.textContent='Sign in'; chip.classList.remove('on'); }
 }
-function render(){ setTabs(); const v=document.getElementById('view'); v.innerHTML='';
-  if(state.view==='search') return renderSearch(v);
-  if(state.view==='trips') return renderTrips(v);
-  if(state.view==='concierge') return renderConcierge(v);
-  if(state.view==='account') return renderAccount(v);
+function render(){
+  const {view,params}=route(); state.view=view; setTabs();
+  document.title=VIEWS[view].title+' - THE Travel Club';
+  return VIEWS[view].draw(clear(document.getElementById('view')),params);
+}
+function heading(text){ return el('<h1 class="view-title" tabindex="-1">'+esc(text)+'</h1>'); }
+
+async function boot(){
+  await Promise.all([
+    api('/v1/me').then(m=>{ state.me=m; },e=>{ state.offline=Boolean(e.offline); }),
+    api('/v1/assistant').then(a=>{ state.assistant=a; },()=>{}),
+    // No city is sent, so this only asks whether the concierge is on (400) or off (404).
+    api('/v1/concierge').catch(e=>{ if(e.status===404){ state.conciergeOff=true; document.getElementById('tab-concierge').style.display='none'; } })
+  ]);
+  if('serviceWorker' in navigator){ navigator.serviceWorker.register('/sw.js').catch(()=>{}); }
+  try{ localStorage.removeItem('tc.concierge.last'); }catch{} // from an earlier version
+  // Back from the payment page.
+  const billing=new URLSearchParams(location.search).get('billing');
+  if(billing) history.replaceState(null,'',location.pathname+'#account');
+  window.addEventListener('hashchange',navigated);
+  window.addEventListener('online',()=>{ state.offline=false; if(!state.me) api('/v1/me').then(m=>{ state.me=m; if(state.view==='trips') render(); else setTabs(); }).catch(()=>{}); });
+  render();
+  if(billing==='success'&&state.me) awaitPlan();
+  if(billing==='cancelled') toast('Nothing was charged. Your plan has not changed.');
 }
 
 /* ---------- Search ---------- */
 function renderSearch(v){
-  const seg=el('<div class="seg"></div>');
-  [['flights','Flights'],['hotels','Hotels'],['cars','Cars']].forEach(pair=>{
-    const b=el('<button'+(state.type===pair[0]?' class="on"':'')+'>'+pair[1]+'</button>'); b.onclick=()=>{ state.type=pair[0]; state.offers=[]; render(); }; seg.appendChild(b);
-  });
-  v.appendChild(el('<h2 class="view-title">Find the honest lowest price</h2>'));
-  v.appendChild(el('<div class="sub">Every price is an all-in total. No fake urgency, no paid ranking.</div>'));
+  v.appendChild(heading('Find the honest lowest price'));
+  v.appendChild(sub('We show all-in totals, and say so when a price is only an estimate. No fake urgency, no paid ranking.','' ));
   if(state.assistant && state.assistant.enabled){
     const nl=el('<div class="card" style="margin-bottom:14px;background:linear-gradient(180deg,rgba(57,135,229,0.10),rgba(25,158,112,0.06))"></div>');
-    nl.appendChild(el('<label style="margin-bottom:8px">&#10024; Describe your trip</label>'));
-    nl.appendChild(el('<input id="nl_text" placeholder="cheap flight from LA to New York in May">'));
-    const go2=el('<button id="nl_go" class="btn ghost" style="margin-top:10px">Fill from description</button>'); go2.onclick=parseAssistant; nl.appendChild(go2);
-    nl.appendChild(el('<div class="sub" style="margin:10px 2px 0;font-size:11px">A local AI suggests the fields. You review them; prices always come from the live engine.</div>'));
+    nl.appendChild(form([field('nl_text','Describe your trip','required maxlength="400" placeholder="cheap flight from LA to New York in May"')],'Fill from description','Thinking...',parseAssistant,'ghost'));
+    nl.appendChild(sub('A local AI suggests the fields. You review them; prices always come from the live engine.','margin:10px 2px 0;font-size:12px'));
     v.appendChild(nl);
   }
-  v.appendChild(seg);
-  const form=el('<div class="card"></div>');
-  if(state.type==='flights'){
-    form.appendChild(el('<div class="row"><div class="field"><label>From</label><input id="q_from" placeholder="LAX" maxlength="4" value="LAX"></div><div class="field"><label>To</label><input id="q_to" placeholder="JFK" maxlength="4" value="JFK"></div></div>'));
-    form.appendChild(el('<div class="field"><label>Depart</label><input id="q_date" type="date" value="'+isoAhead(30)+'"></div>'));
-  } else if(state.type==='hotels'){
-    form.appendChild(el('<div class="field"><label>City</label><input id="q_city" placeholder="Las Vegas" value="Las Vegas"></div>'));
-    form.appendChild(el('<div class="row"><div class="field"><label>Check in</label><input id="q_checkin" type="date" value="'+isoAhead(30)+'"></div><div class="field"><label>Check out</label><input id="q_checkout" type="date" value="'+isoAhead(33)+'"></div></div>'));
-  } else {
-    form.appendChild(el('<div class="field"><label>City</label><input id="q_city" placeholder="Miami" value="Miami"></div>'));
-    form.appendChild(el('<div class="field"><label>Date</label><input id="q_date" type="date" value="'+isoAhead(30)+'"></div>'));
-  }
-  const btn=el('<button class="btn">Search '+state.type+'</button>'); btn.onclick=doSearch; form.appendChild(btn);
-  v.appendChild(form);
-  const results=el('<div id="results" style="margin-top:14px"></div>'); v.appendChild(results);
-  if(state.offers.length) renderOffers(results);
+  v.appendChild(choices('type','What to search',[['flights','Flights'],['hotels','Hotels'],['cars','Cars']],state.type,type=>{ state.type=type; state.offers=[]; state.found=null; state.searchId++; render(); }));
+  const box=el('<div class="card"></div>'); box.appendChild(form(searchFields(),'Search '+state.type,'Searching...',doSearch)); v.appendChild(box);
+  v.appendChild(el('<div id="searchStatus" class="sub" role="status" style="margin:14px 4px 10px"></div>'));
+  v.appendChild(el('<div id="results"></div>'));
+  if(state.found) renderResults();
 }
-function q(id){ const e=document.getElementById(id); return e?e.value.trim():''; }
+function searchFields(){
+  const was=state.lastQuery&&state.lastQuery.type===state.type?state.lastQuery.query:{};
+  const value=(name,fallback)=>'value="'+esc(was[name]===undefined?fallback:was[name])+'"';
+  const date=(name,fallback)=>'type="date" min="'+isoAhead(0)+'" '+value(name,fallback);
+  const people=()=>[numberPicker('q_adults','Adults',1,8,was.adults||1), numberPicker('q_children','Children',0,7,was.children||0)];
+  if(state.type==='flights'){
+    const code='required maxlength="4" pattern="[A-Za-z]{3,4}" title="Airport code, 3 or 4 letters" autocapitalize="characters" spellcheck="false" ';
+    return [
+      row(field('q_from','From',code+value('from','LAX'),'Airport code'), field('q_to','To',code+value('to','JFK'),'Airport code')),
+      row(field('q_date','Depart','required '+date('date',isoAhead(30))), field('q_return','Return',date('returnDate',''),'Empty for one way')),
+      row(...people())
+    ];
+  }
+  const city=placeholder=>field('q_city','City','required maxlength="120" '+value('city',placeholder));
+  if(state.type==='hotels') return [
+    city('Las Vegas'),
+    row(field('q_checkin','Check in','required '+date('checkin',isoAhead(30))), field('q_checkout','Check out','required '+date('checkout',isoAhead(33)))),
+    row(...people(), numberPicker('q_rooms','Rooms',1,8,was.rooms||1))
+  ];
+  return [city('Miami'), row(field('q_date','Pick up','required '+date('date',isoAhead(30))), field('q_dropoff','Drop off','required '+date('dropoff',isoAhead(33))))];
+}
+// What the form asks for. Fields left empty are not sent.
+function searchQuery(){
+  const people={adults:q('q_adults'),children:q('q_children')};
+  const all=state.type==='flights'?{from:q('q_from'),to:q('q_to'),date:q('q_date'),returnDate:q('q_return'),...people}
+    :state.type==='hotels'?{city:q('q_city'),checkin:q('q_checkin'),checkout:q('q_checkout'),...people,rooms:q('q_rooms')}
+    :{city:q('q_city'),date:q('q_date'),dropoff:q('q_dropoff')};
+  return Object.fromEntries(Object.entries(all).filter(([,value])=>value));
+}
 async function parseAssistant(){
-  const text=q('nl_text'); if(!text){ toast('Describe your trip first'); return; }
-  const btn=document.getElementById('nl_go'); btn.disabled=true; btn.textContent='Thinking...';
-  try{
-    const d=await api('/v1/assistant/parse',{method:'POST',body:{text:text}});
-    const s=d.suggestion||{};
-    if(s.type){ state.type=s.type; }
-    render();
-    const set=(id,val)=>{ const e=document.getElementById(id); if(e&&val) e.value=val; };
-    if(state.type==='flights'){ set('q_from',s.from); set('q_to',s.to); set('q_date',s.date); }
-    else if(state.type==='hotels'){ set('q_city',s.city); set('q_checkin',s.checkin); set('q_checkout',s.checkout); }
-    else { set('q_city',s.city); set('q_date',s.date); }
-    toast(d.disclaimer);
-  }catch(e){ const b=document.getElementById('nl_go'); if(b){ b.disabled=false; b.textContent='Fill from description'; } toast(e.message); }
+  const d=await api('/v1/assistant/parse',{method:'POST',body:{text:q('nl_text')}});
+  const s=d.suggestion||{};
+  if(s.type) state.type=s.type;
+  state.lastQuery=null; state.offers=[]; state.found=null; render();
+  const set=(id,val)=>{ const e=document.getElementById(id); if(e&&val) e.value=val; };
+  if(state.type==='flights'){ set('q_from',s.from); set('q_to',s.to); set('q_date',s.date); }
+  else if(state.type==='hotels'){ set('q_city',s.city); set('q_checkin',s.checkin); set('q_checkout',s.checkout); }
+  else { set('q_city',s.city); set('q_date',s.date); if(s.date) set('q_dropoff',new Date(Date.parse(s.date)+3*86400000).toISOString().slice(0,10)); }
+  toast(d.disclaimer);
 }
 async function doSearch(){
-  let path, query={};
-  if(state.type==='flights'){ query={from:q('q_from'),to:q('q_to'),date:q('q_date')}; path='/v1/flights/search?from='+encodeURIComponent(query.from)+'&to='+encodeURIComponent(query.to)+'&date='+query.date; }
-  else if(state.type==='hotels'){ query={city:q('q_city'),checkin:q('q_checkin'),checkout:q('q_checkout')}; path='/v1/hotels/search?city='+encodeURIComponent(query.city)+'&checkin='+query.checkin+'&checkout='+query.checkout; }
-  else { query={city:q('q_city'),date:q('q_date')}; path='/v1/cars/search?city='+encodeURIComponent(query.city)+'&date='+query.date; }
-  const results=document.getElementById('results'); results.innerHTML='<div class="empty">Searching every source...</div>';
-  try{
-    const data=await api(path); state.offers=data.offers||[]; state.lastQuery={type:state.type,query:query};
-    renderOffers(results);
-  }catch(e){ results.innerHTML='<div class="empty">'+esc(e.message)+'</div>'; }
+  const type=state.type, query=searchQuery(), id=++state.searchId;
+  const status=document.getElementById('searchStatus');
+  status.textContent='Searching every source...'; clear(document.getElementById('results'));
+  let found; try{ found=await api('/v1/'+type+'/search?'+new URLSearchParams(query)); }
+  catch(e){ if(id!==state.searchId) return; status.textContent=''; throw e; }
+  if(id!==state.searchId) return; // another search started meanwhile
+  state.found=found; state.offers=found.offers||[]; state.lastQuery={type:type,query:query};
+  if(state.view==='search') renderResults();
 }
-function renderOffers(container){
-  container.innerHTML='';
-  if(!state.offers.length){ container.appendChild(el('<div class="empty">No comparable offers right now. Try different dates.</div>')); return; }
-  const head=el('<div style="display:flex;justify-content:space-between;align-items:center;margin:2px 4px 10px"><b>'+state.offers.length+' offers</b></div>');
-  if(state.me){ const w=el('<button class="chip" style="font-size:12px">Watch price</button>'); w.onclick=createWatch; head.appendChild(w); }
-  container.appendChild(head);
+// How many travel, as searched. Cars are not priced per person.
+function party(type){
+  const last=state.lastQuery; if(type==='cars'||!last||last.type!==type) return {adults:1,children:0,total:1};
+  const adults=Number(last.query.adults||1), children=Number(last.query.children||0);
+  return {adults,children,total:adults+children};
+}
+function people(n){ return n===1?'1 traveler':n+' travelers'; }
+function searchLabel({type,query}){
+  if(type==='flights') return query.from.toUpperCase()+' to '+query.to.toUpperCase()+', '+days(query.date,query.returnDate)+(query.returnDate?'':' one way')+', '+people(party(type).total);
+  if(type==='hotels') return query.city+', '+days(query.checkin,query.checkout)+', '+people(party(type).total);
+  return query.city+', '+days(query.date,query.dropoff);
+}
+// Where and when a search goes, in the form briefings and bookings use.
+function tripOf({type,query}){
+  if(type==='flights') return {destination:query.to,start:query.date||null,end:query.returnDate||null};
+  if(type==='hotels') return {destination:query.city,start:query.checkin||null,end:query.checkout||null};
+  return {destination:query.city,start:query.date||null,end:query.dropoff||null};
+}
+
+const SOURCES={'the-travel-club-demo':'Sample data',travelpayouts:'Aviasales','sky-scrapper':'Skyscanner','booking-com':'Booking.com',hotelbeds:'Hotelbeds','car-rental':'Booking.com cars'};
+const FAILURES={timeout:'took too long',rate_limited:'is at its limit for now',daily_limit:'is at its limit for today'};
+function sourceName(id){ return SOURCES[id]||id||'unknown source'; }
+// What a shopper has to know to read the prices: the engine's own warnings, the
+// sources that did not answer, and how the price compares with recent ones.
+function resultNotices(found){
+  const notices=[];
+  if(found.message&&state.offers.length) notices.push(found.message);
+  const failed=(found.providers||[]).filter(p=>p.status==='error');
+  if(failed.length) notices.push('No answer from: '+failed.map(p=>sourceName(p.provider)+' ('+(FAILURES[p.error]||'not available')+')').join(', ')+'.');
+  const c=found.priceContext;
+  // An estimate may leave out taxes and fees, so it is not called the lowest.
+  const which=found.priceComparable?'lowest price':found.cheapest&&found.cheapest.price.estimated?'cheapest estimate':'cheapest offer';
+  if(c) notices.push('The '+which+', '+money({total:c.current,currency:c.currency})+', is '+(c.position==='near average'?'close to':Math.abs(c.deltaPercent)+'% '+(c.deltaPercent<0?'below':'above'))+' the '+c.windowDays+'-day average of '+money({total:c.average,currency:c.currency})+' for trips like this ('+c.samples+' searches).');
+  return notices;
+}
+function priceLabel(o){
+  if(o.freshness==='demo') return 'sample price, not a quote';
+  return o.price&&o.price.estimated?'estimate, taxes and fees may be added':'all-in total';
+}
+function renderResults(){
+  const found=state.found, box=clear(document.getElementById('results')), n=state.offers.length;
+  document.getElementById('searchStatus').textContent=n?n+(n===1?' offer':' offers')+' for '+searchLabel(state.lastQuery):(found.message||'No offers matched your search.');
+  resultNotices(found).forEach(text=>box.appendChild(el('<p class="notice">'+esc(text)+'</p>')));
+  if(!n) return;
+  const actions=el('<div style="display:flex;gap:8px;margin:0 4px 12px"></div>');
+  if(state.me){ const w=el('<button type="button" class="chip">Watch price</button>'); w.onclick=createWatch; actions.appendChild(w); }
+  const trip=tripOf(state.lastQuery); if(state.lastQuery.type==='flights') trip.destination=found.destinationCity;
+  if(!state.conciergeOff&&trip.destination) actions.appendChild(briefingLink(trip,'chip','Trip briefing'));
+  box.appendChild(actions);
   state.offers.forEach((o,i)=>{
-    const card=el('<div class="card"></div>');
-    const fresh=o.freshness==='live'?'<span class="badge live">live</span>':'<span class="badge">'+esc(o.freshness||'')+'</span>';
-    const best=i===0?'<span class="badge best">lowest</span> ':'';
-    const est=(o.price&&o.price.estimated)?' <span class="badge">est.</span>':'';
-    const row=el('<div class="offer"><div class="info"><div class="title">'+esc(o.title||o.provider||'Offer')+'</div><div class="meta">'+best+esc(o.provider||'')+' '+fresh+est+'</div></div><div class="price"><div class="amt">'+money(o.price)+'</div><div class="cur">all-in total</div></div></div>');
-    card.appendChild(row);
-    const book=el('<button class="btn alt" style="margin-top:12px">Book this</button>'); book.onclick=()=>openBooking(o); card.appendChild(book);
-    container.appendChild(card);
+    const c=el('<article class="card"></article>');
+    const fresh='<span class="badge '+(o.freshness==='live'?'live':o.freshness==='demo'?'demo':'')+'">'+esc(o.freshness||'')+'</span>';
+    // Only a like-for-like comparison has a lowest price.
+    const best=i===0&&found.priceComparable?'<span class="badge best">lowest</span> ':'';
+    c.appendChild(el('<div class="offer"><div class="info"><h2 class="title">'+esc(o.title||sourceName(o.provider))+'</h2><div class="meta">'+best+esc(sourceName(o.provider))+' '+fresh+'</div></div><div class="price"><div class="amt">'+esc(money(o.price))+'</div><div class="cur">'+priceLabel(o)+'</div></div></div>'));
+    offerAction(c, o); box.appendChild(c);
   });
 }
 
+// The provider's own site comes first: booking there works today. Booking here is
+// offered next to it only when this deployment can do it.
+function offerAction(box, o){
+  const link=[o].concat(o.alternatives||[]).find(x=>/^https:\/\//i.test(x.deepLink||''));
+  if(link){
+    const a=el('<a class="btn" style="margin-top:12px" href="'+esc(link.deepLink)+'" target="_blank" rel="noopener sponsored">Book on '+esc(new URL(link.deepLink).hostname.replace(/^www\./,''))+(link===o?'':' for '+esc(money(link.price)))+'<span class="sr"> (opens in a new tab)</span></a>');
+    a.onclick=()=>{ api('/v1/clicks',{method:'POST',keepalive:true,body:{type:o.type,provider:link.provider}}).catch(()=>{}); };
+    box.appendChild(a);
+    box.appendChild(sub('You book and pay there, and the price is confirmed there.'+(party(o.type).total>1?' Check that it lists everyone who travels.':'')+(link.affiliate?' We may earn a commission, which never affects ranking.':''),'margin:8px 2px 0;font-size:12px'));
+  }
+  if(o.booking) box.appendChild(button(o.booking==='demo'?'Try a demo booking':'Book here',link?'ghost':'alt',()=>openBooking(o)));
+  else if(!link) box.appendChild(sub(o.freshness==='demo'?'This is a sample, so there is nothing to book.':'This offer cannot be booked here.','margin:12px 2px 0'));
+}
+
 /* ---------- Booking sheet ---------- */
+const DEMO_LABEL='DEMO, not a real booking';
+function demoNotice(){ return el('<div class="card" style="text-align:center;margin-bottom:14px"><span class="badge demo">'+DEMO_LABEL+'</span><div class="sub" style="margin:10px 0 0">Nothing is reserved with an airline or hotel, and nothing is charged.</div></div>'); }
 function openBooking(offer){
-  if(!state.me){ toast('Sign in to book and earn points'); go('account'); return; }
+  if(!state.me){ state.returnTo='search'; go('account'); toast('Sign in to book. Your search stays open.'); return; }
   const fee = state.me.tier==='gold' ? 0 : Math.round((offer.price.total||0)*0.02*100)/100;
   const total = Math.round(((offer.price.total||0)+fee)*100)/100;
   const cur = offer.price.currency||'USD';
-  const bg=el('<div class="sheet-bg"></div>'); bg.onclick=(e)=>{ if(e.target===bg) bg.remove(); };
-  const sheet=el('<div class="sheet"></div>');
-  sheet.appendChild(el('<div class="grab"></div>'));
-  sheet.appendChild(el('<h2 class="view-title" style="margin-top:0">Confirm your booking</h2>'));
-  sheet.appendChild(el('<div class="sub">'+esc(offer.title||offer.provider||'')+'</div>'));
-  sheet.appendChild(el('<div class="row"><div class="field"><label>Given name</label><input id="b_given" value="'+esc((state.me.email||'').split("@")[0])+'"></div><div class="field"><label>Family name</label><input id="b_family" placeholder="Traveler"></div></div>'));
-  sheet.appendChild(el('<div class="field"><label>Contact email</label><input id="b_email" type="email" value="'+esc(state.me.email)+'"></div>'));
+  const demo = offer.booking!=='live', type=offer.type||state.type, group=party(type);
+  const {dialog,sheet}=openSheet(demo?'Try a demo booking':'Confirm your booking');
+  sheet.appendChild(sub(esc(offer.title||sourceName(offer.provider)),''));
+  if(demo) sheet.appendChild(demoNotice());
+
+  const parts=[sub(type==='flights'?'Enter each name exactly as on the passport or ID used for the trip.':'Enter each name as on the ID shown on arrival.','margin:0 2px 10px')];
+  for(let i=0;i<group.total;i++){
+    const set=el('<fieldset><legend>Traveler '+(i+1)+(i>=group.adults?' (child)':'')+'</legend></fieldset>');
+    const name=(id,label,auto)=>field('b_'+id+i,label,'required maxlength="100" autocomplete="'+(i===0?auto:'off')+'"');
+    set.appendChild(row(name('given','Given names','given-name'),name('family','Family name','family-name'))); parts.push(set);
+  }
+  parts.push(field('b_email','Contact email','type="email" required autocomplete="email" value="'+esc(state.me.email)+'"'));
   const fees=el('<div class="card" style="background:rgba(255,255,255,0.03)"></div>');
-  fees.appendChild(el('<div class="kv"><span>Trip total</span><span>'+cur+' '+(offer.price.total||0)+'</span></div>'));
-  fees.appendChild(el('<div class="kv"><span>Service fee'+(state.me.tier==='gold'?' <span class="save">waived</span>':'')+'</span><span>'+cur+' '+fee+'</span></div>'));
-  fees.appendChild(el('<div class="kv total"><span>Total</span><span>'+cur+' '+total+'</span></div>'));
-  sheet.appendChild(fees);
-  sheet.appendChild(el('<div class="sub" style="margin:10px 2px 0;font-size:11px">Cancel anytime from your trips. Any refund follows the provider policy and is shown when you cancel.</div>'));
-  const confirm=el('<button class="btn alt" style="margin-top:14px">Confirm and book</button>');
-  confirm.onclick=async()=>{ confirm.disabled=true; confirm.textContent='Booking...';
-    try{
-      const order=await api('/v1/orders',{method:'POST',body:{type:state.type,offer:offer,passengers:[{givenName:q('b_given'),familyName:q('b_family')}],contact:{email:q('b_email')}}});
-      bg.remove(); showConfirmation(order);
-    }catch(e){ confirm.disabled=false; confirm.textContent='Confirm and book'; toast(e.message); }
-  };
-  sheet.appendChild(confirm);
-  bg.appendChild(sheet); document.body.appendChild(bg);
+  fees.appendChild(el('<div class="kv"><span>Trip total'+(offer.price.estimated?' ('+priceLabel(offer)+')':'')+'</span><span>'+esc(cur)+' '+(offer.price.total||0)+'</span></div>'));
+  fees.appendChild(el('<div class="kv"><span>Service fee'+(state.me.tier==='gold'?' <span class="save">waived</span>':'')+'</span><span>'+esc(cur)+' '+fee+'</span></div>'));
+  fees.appendChild(el('<div class="kv total"><span>Total</span><span>'+esc(cur)+' '+total+'</span></div>'));
+  parts.push(fees);
+  parts.push(sub((demo?'You can cancel the demo from your trips.':'Cancel anytime from your trips. Any refund follows the provider policy and is shown before you confirm.')+' The <a class="link" href="/terms" target="_blank">terms</a> apply, and the <a class="link" href="/privacy" target="_blank">privacy notice</a> says what we do with these names.','margin:10px 2px 14px;font-size:12px'));
+
+  const key=requestKey();
+  sheet.appendChild(form(parts,demo?'Place demo booking':'Confirm and book','Booking...',async()=>{
+    const passengers=Array.from({length:group.total},(_,i)=>({givenName:q('b_given'+i),familyName:q('b_family'+i)}));
+    const body={type:type,offer:offer,passengers:passengers,contact:{email:q('b_email')}};
+    if(state.lastQuery&&state.lastQuery.type===type) body.trip=tripOf(state.lastQuery);
+    const order=await api('/v1/orders',{method:'POST',key:key,body:body});
+    dialog.close(); showConfirmation(order);
+  },'alt'));
 }
 function showConfirmation(order){
-  const bg=el('<div class="sheet-bg"></div>'); const sheet=el('<div class="sheet"></div>');
-  sheet.appendChild(el('<div class="grab"></div>'));
-  sheet.appendChild(el('<div style="text-align:center;font-size:44px">&#10004;&#65039;</div>'));
-  sheet.appendChild(el('<h2 class="view-title" style="text-align:center;margin-top:4px">You are booked</h2>'));
-  sheet.appendChild(el('<div class="card" style="text-align:center"><div class="sub" style="margin:0 0 8px">Confirmation</div><div style="font-size:24px;font-weight:800;letter-spacing:2px">'+esc(order.confirmation||order.providerRef||'CONFIRMED')+'</div></div>'));
-  if(order.loyaltyEarned){ sheet.appendChild(el('<div class="card" style="text-align:center"><div class="stat" style="justify-content:center"><b>+'+order.loyaltyEarned+'</b><span>loyalty points earned</span></div></div>')); }
-  const done=el('<button class="btn" style="margin-top:14px">View my trips</button>'); done.onclick=()=>{ bg.remove(); go('trips'); };
-  sheet.appendChild(done);
-  bg.appendChild(sheet); document.body.appendChild(bg);
+  const {sheet}=openSheet(order.live?'You are booked':'Demo finished. You are not booked.');
+  if(!order.live) sheet.appendChild(demoNotice());
+  sheet.appendChild(el('<div class="card" style="text-align:center"><div class="sub" style="margin:0 0 8px">'+(order.live?'Confirmation':'Sample confirmation code')+'</div><div style="font-size:24px;font-weight:800;letter-spacing:2px">'+esc(order.confirmation||order.providerRef||'CONFIRMED')+'</div></div>'));
+  if(order.loyaltyEarned){ sheet.appendChild(el('<div class="card" style="text-align:center"><div class="stat" style="justify-content:center"><b>+'+Number(order.loyaltyEarned)+'</b><span>loyalty points earned</span></div></div>')); }
+  sheet.appendChild(button('View my trips','',()=>go('trips')));
   api('/v1/me').then(m=>{ state.me=m; setTabs(); }).catch(()=>{});
 }
 
 /* ---------- Trips ---------- */
+const DONE=['cancelled','failed'];
+function tripIsOver(trip){ return (trip.end||trip.start||'9999')<isoAhead(-1); }
 async function renderTrips(v){
-  v.appendChild(el('<h2 class="view-title">My trips</h2>'));
-  if(!state.me){ v.appendChild(signInPrompt('Sign in to see your booked trips.')); return; }
-  const box=el('<div id="trips"><div class="empty">Loading...</div></div>'); v.appendChild(box);
+  v.appendChild(heading('My trips'));
+  const offline=()=>{ const c=card('You are offline'); c.appendChild(sub('Your trips need a connection. '+(savedBriefings().length?'These briefings are saved on this device:':'No briefing is saved on this device.'))); savedBriefings().forEach(s=>c.appendChild(savedLink(s))); return c; };
+  if(!state.me){ v.appendChild(state.offline?offline():signInPrompt('Sign in to see your booked trips.')); return; }
+  const box=el('<div id="trips"><div class="empty" role="status">Loading...</div></div>'); v.appendChild(box);
   try{
     const data=await api('/v1/orders'); box.innerHTML='';
-    if(!data.orders.length){ box.appendChild(el('<div class="empty">No trips yet. Book one from Search.</div>')); return; }
-    data.orders.forEach(o=>{
-      const card=el('<div class="card"></div>');
-      const st=o.status==='confirmed'?'<span class="badge live">confirmed</span>':(o.status==='cancelled'?'<span class="badge">cancelled</span>':'<span class="badge">'+esc(o.status)+'</span>');
-      const pts=o.loyaltyEarned?('+'+o.loyaltyEarned+' pts'):'all-in';
-      card.appendChild(el('<div class="offer"><div class="info"><div class="title">'+esc((o.offer&&o.offer.title)||o.type)+'</div><div class="meta">'+st+' '+esc(o.provider||'')+' &middot; '+esc(o.confirmation||'')+'</div></div><div class="price"><div class="amt">'+((o.price&&o.price.currency)||'USD')+' '+(o.total!=null?o.total:'-')+'</div><div class="cur">'+pts+'</div></div></div>'));
-      if(o.status==='confirmed'){ const c=el('<button class="btn danger" style="margin-top:12px">Cancel booking</button>'); c.onclick=async()=>{ c.disabled=true; try{ await api('/v1/orders/'+encodeURIComponent(o.id),{method:'DELETE'}); toast('Booking cancelled'); renderTrips(clear(v)); }catch(e){ c.disabled=false; toast(e.message); } }; card.appendChild(c); }
-      box.appendChild(card);
-    });
-  }catch(e){ box.innerHTML='<div class="empty">'+esc(e.message)+'</div>'; }
+    if(!data.orders.length){ box.appendChild(el('<div class="empty">No trips yet. Trips you book here appear in this list. Trips booked on a provider site are managed there.</div>')); return; }
+    data.orders.forEach(o=>box.appendChild(tripCard(o,()=>renderTrips(clear(v)))));
+    saveSoonBriefings(data.orders);
+  }catch(e){ box.innerHTML=''; box.appendChild(e.offline?offline():el('<div class="empty" role="alert">'+esc(e.message)+'</div>')); }
 }
-function clear(v){ v.innerHTML=''; return v; }
+function tripCard(o,again){
+  const c=el('<article class="card"></article>');
+  const st=(o.live?'':'<span class="badge demo">'+DEMO_LABEL+'</span> ')+'<span class="badge'+(o.live&&o.status==='confirmed'?' live':'')+'">'+esc(o.status==='cancel_pending'?'cancellation pending':o.status)+'</span>';
+  const pts=o.loyaltyEarned&&o.status!=='cancelled'?('+'+Number(o.loyaltyEarned)+' pts'):'total';
+  c.appendChild(el('<div class="offer"><div class="info"><h2 class="title">'+esc((o.offer&&o.offer.title)||o.type)+'</h2><div class="meta">'+st+' '+esc(sourceName(o.provider))+' &middot; '+esc(o.confirmation||'')+'</div></div><div class="price"><div class="amt">'+esc((o.price&&o.price.currency)||'USD')+' '+(o.total!=null?Number(o.total):'-')+'</div><div class="cur">'+pts+'</div></div></div>'));
+  if(o.trip) c.appendChild(sub(esc([o.trip.destination,days(o.trip.start,o.trip.end)].filter(Boolean).join(', ')),'margin:8px 2px 0'));
+  if(o.status==='cancelled') c.appendChild(sub(esc(refundLine(o.refund,o.live,'Refund: ')),'margin:10px 2px 0'));
+  if(o.status==='cancel_pending') c.appendChild(sub('We asked for this cancellation but have no confirmation yet. Treat the trip as still booked.','margin:10px 2px 0'));
+  if(o.trip&&!state.conciergeOff&&!DONE.includes(o.status)&&!tripIsOver(o.trip)) c.appendChild(briefingLink(o.trip,'btn ghost','Trip briefing'));
+  if(o.status==='confirmed') c.appendChild(button('Cancel booking','danger',async(event)=>{ const b=event&&event.currentTarget; if(b) b.disabled=true; await openCancelTrip(o,again); if(b) b.disabled=false; }));
+  if(o.status==='cancel_pending') c.appendChild(button('Check the cancellation again','danger',async()=>{ await cancelTrip(o); again(); }));
+  return c;
+}
+function refundLine(refund,live,label){
+  if(!live) return 'This was a demo booking. Nothing was charged, so there is nothing to refund.';
+  if(!refund||refund.amount==null) return 'The provider has not said how much is refunded.';
+  return Number(refund.amount)>0 ? label+money({total:refund.amount,currency:refund.currency}) : 'No refund: the provider keeps the full price.';
+}
+// Shows what cancelling gives back, and cancels only after the member confirms that.
+async function openCancelTrip(o,done){
+  let quoted;
+  try{ quoted=await api('/v1/orders/'+encodeURIComponent(o.id)+'/cancellation',{method:'POST'}); }catch(e){ toast(e.message); return; }
+  const {dialog,sheet}=openSheet('Cancel this booking?');
+  sheet.appendChild(sub(esc((o.offer&&o.offer.title)||o.type),''));
+  sheet.appendChild(el('<div class="card" style="text-align:center"><b>'+esc(refundLine(quoted.refund,o.live,'You get back '))+'</b>'+(o.live?'<div class="sub" style="margin:8px 0 0">Offer valid until '+esc(new Date(quoted.expiresAt).toLocaleString())+'</div>':'')+'</div>'));
+  if(o.loyaltyEarned) sheet.appendChild(sub('The '+Number(o.loyaltyEarned)+' points from this trip are taken back.','margin:10px 2px 0'));
+  const ok=button('Confirm cancellation','danger',async()=>{ ok.disabled=true; await cancelTrip(o,quoted.quote); done(); });
+  sheet.appendChild(ok); sheet.appendChild(button('Keep my booking','ghost',()=>dialog.close()));
+}
+async function cancelTrip(o,quote){
+  let message='Booking cancelled';
+  try{ await api('/v1/orders/'+encodeURIComponent(o.id)+(quote?'?quote='+encodeURIComponent(quote):''),{method:'DELETE'}); }
+  catch(e){ message=e.message; }
+  closeSheets(); toast(message);
+}
+
+/* ---------- Saved briefings ---------- */
+// Briefings are kept on this device so that they open without a connection. This
+// is the only copy: the service worker does not store them.
+const SAVED_KEY='tc.briefings', MAX_SAVED=10;
+function savedBriefings(){ try{ const list=JSON.parse(localStorage.getItem(SAVED_KEY)); return Array.isArray(list)?list:[]; }catch{ return []; } }
+function sameTrip(a,b){ return a.city.toLowerCase()===b.city.toLowerCase()&&(a.from||'')===(b.from||'')&&(a.to||'')===(b.to||''); }
+function saveBriefing(ask,data){
+  const same=s=>sameTrip(s.ask,ask)&&(s.ask.category||'see')===(ask.category||'see');
+  const list=[{ask:ask,data:data,savedAt:Date.now()}].concat(savedBriefings().filter(s=>!same(s))).slice(0,MAX_SAVED);
+  try{ localStorage.setItem(SAVED_KEY,JSON.stringify(list)); }catch{}
+}
+function forgetBriefings(){ try{ localStorage.removeItem(SAVED_KEY); }catch{} }
+// The closest saved copy: the same category if there is one, else any for that trip or town.
+function savedFor(ask){
+  const list=savedBriefings().filter(s=>s.ask.city.toLowerCase()===ask.city.toLowerCase()&&(!ask.place||s.ask.place===ask.place));
+  const score=s=>(sameTrip(s.ask,ask)?2:0)+((s.ask.category||'see')===(ask.category||'see')?1:0);
+  return list.sort((a,b)=>score(b)-score(a))[0]||null;
+}
+// The address of a trip's briefing, with the town the traveler picked for it before.
+function askFor(trip){
+  const ask={city:trip.destination}; if(trip.start) ask.from=trip.start; if(trip.end) ask.to=trip.end;
+  const saved=savedBriefings().find(s=>sameTrip(s.ask,ask)&&s.ask.place); if(saved) ask.place=saved.ask.place;
+  return ask;
+}
+function askLabel(ask){ return [ask.city,days(ask.from,ask.to)].filter(Boolean).join(', '); }
+function briefingLink(trip,cls,text){ return el('<a class="'+cls+'"'+(cls==='chip'?'':' style="margin-top:12px"')+' href="#concierge?'+esc(new URLSearchParams(askFor(trip)))+'">'+text+'</a>'); }
+function savedLink(s){ return el('<div class="place"><div class="nm"><a class="link" href="#concierge?'+esc(new URLSearchParams(s.ask))+'">'+esc(askLabel(s.ask))+'</a><small>saved '+esc(day(new Date(s.savedAt).toISOString().slice(0,10)))+'</small></div></div>'); }
+// Trips that start within ten days get their briefing saved before the traveler
+// asks, because at the destination there may be no connection.
+async function saveSoonBriefings(orders){
+  if(state.conciergeOff) return;
+  const soon=orders.filter(o=>o.trip&&o.trip.start&&!DONE.includes(o.status)&&!tripIsOver(o.trip)&&o.trip.start<=isoAhead(10)).sort((a,b)=>a.trip.start.localeCompare(b.trip.start)).slice(0,3);
+  for(const o of soon){
+    const ask=askFor(o.trip), saved=savedFor(ask);
+    if(saved&&sameTrip(saved.ask,ask)&&Date.now()-saved.savedAt<86400000) continue;
+    try{ saveBriefing(ask,await api('/v1/concierge?'+new URLSearchParams(ask))); }catch{ return; }
+  }
+}
 
 /* ---------- Concierge ---------- */
 function wxIcon(desc){
@@ -326,176 +577,317 @@ function wxIcon(desc){
   if(d.indexOf('clear')>=0) return '☀️';
   return '🌡️';
 }
-function weekday(iso){ try{ return new Date(iso+'T12:00:00Z').toLocaleDateString(undefined,{weekday:'short'}); }catch(e){ return iso; } }
-function conciergeCache(){ try{ const raw=localStorage.getItem('tc.concierge.last'); return raw?JSON.parse(raw):null; }catch(e){ return null; } }
-function renderConcierge(v){
-  v.appendChild(el('<h2 class="view-title">Trip concierge</h2>'));
-  v.appendChild(el('<div class="sub">Weather, local ideas, and context for where you are. Free community sources, saved for offline.</div>'));
-  const form=el('<div class="card"></div>');
-  form.appendChild(el('<div class="field"><label>Destination city</label><input id="c_city" placeholder="Lisbon" value="'+esc(state.conciergeCity||'')+'"></div>'));
-  const seg=el('<div class="seg" style="margin-bottom:12px"></div>');
-  [['see','See'],['eat','Eat'],['cafe','Cafes'],['drink','Drinks'],['park','Parks']].forEach(p=>{
-    const b=el('<button'+(state.conciergeCategory===p[0]?' class="on"':'')+'>'+p[1]+'</button>');
-    b.onclick=()=>{ state.conciergeCity=q('c_city'); state.conciergeCategory=p[0]; render(); if(state.conciergeCity) loadConcierge(); };
-    seg.appendChild(b);
-  });
-  form.appendChild(seg);
-  const btn=el('<button class="btn">Get my briefing</button>'); btn.onclick=loadConcierge; form.appendChild(btn);
-  v.appendChild(form);
-  const out=el('<div id="concOut" style="margin-top:14px"></div>'); v.appendChild(out);
-  const cached=conciergeCache();
-  if(state.concierge) renderBriefing(out, state.concierge, false);
-  else if(cached && cached.data){
-    renderBriefing(out, cached.data, true);
-    const inp=document.getElementById('c_city'); if(inp && !inp.value) inp.value=cached.city||'';
+function weekday(iso){ try{ return new Date(iso+'T12:00:00Z').toLocaleDateString(undefined,{weekday:'short',day:'numeric',timeZone:'UTC'}); }catch{ return iso; } }
+function dateAt(timezone){ try{ return new Intl.DateTimeFormat('sv-SE',{timeZone:timezone||'UTC'}).format(new Date()); }catch{ return isoAhead(0); } }
+const PLACE_TITLES={see:'Things to see', eat:'Places to eat', cafe:'Cafes nearby', drink:'Bars and pubs', park:'Parks and green space'};
+function renderConcierge(v,params){
+  const ask=Object.fromEntries(['city','place','from','to','category'].filter(k=>params&&params.get(k)).map(k=>[k,params.get(k)]));
+  v.appendChild(heading('Trip concierge'));
+  v.appendChild(sub('Weather, local ideas, and public holidays for your trip. Free community sources, saved on this device for when you have no connection.',''));
+  const box=el('<div class="card"></div>');
+  const date=(name)=>'type="date" value="'+esc(ask[name]||'')+'"';
+  box.appendChild(form([
+    field('c_city','Destination city','required maxlength="120" placeholder="Lisbon" value="'+esc(ask.city||'')+'"'),
+    row(field('c_from','First day',date('from'),'Optional'), field('c_to','Last day',date('to'),'Optional'))
+  ],'Get my briefing','Preparing...',async()=>{
+    const next={city:q('c_city')}; if(q('c_from')) next.from=q('c_from'); if(q('c_to')) next.to=q('c_to');
+    if(ask.category) next.category=ask.category;
+    if(ask.place&&ask.city===next.city) next.place=ask.place;
+    go('concierge?'+new URLSearchParams(next));
+  }));
+  v.appendChild(box);
+  if(ask.city){
+    const kinds=choices('cat','Kind of place',[['see','See'],['eat','Eat'],['cafe','Cafes'],['drink','Drinks'],['park','Parks']],ask.category||'see',category=>swap('concierge?'+new URLSearchParams({...ask,category})));
+    kinds.style.marginTop='14px'; v.appendChild(kinds);
   }
+  v.appendChild(el('<div id="concStatus" class="sub" role="status" style="margin:14px 4px 10px"></div>'));
+  const out=el('<div id="concOut"></div>'); v.appendChild(out);
+  if(ask.city) return loadBriefing(out,ask);
+  const saved=savedBriefings();
+  if(saved.length){ const c=card('Saved on this device'); saved.forEach(s=>c.appendChild(savedLink(s))); out.appendChild(c); }
 }
-async function loadConcierge(){
-  const city=q('c_city'); if(!city){ toast('Type a destination city first'); return; }
-  state.conciergeCity=city;
-  const out=document.getElementById('concOut'); out.innerHTML='<div class="empty">Preparing your briefing...</div>';
+async function loadBriefing(out,ask){
+  const status=document.getElementById('concStatus'); status.textContent='Preparing your briefing...';
   try{
-    const d=await api('/v1/concierge?city='+encodeURIComponent(city)+'&category='+encodeURIComponent(state.conciergeCategory));
-    state.concierge=d;
-    try{ localStorage.setItem('tc.concierge.last', JSON.stringify({city:city, data:d})); }catch(e){}
-    renderBriefing(clear(out), d, false);
+    const d=await api('/v1/concierge?'+new URLSearchParams(ask));
+    saveBriefing(ask,d); status.textContent=''; renderBriefing(clear(out),d,null,ask);
   }catch(e){
-    const cached=conciergeCache();
-    if(cached && cached.data && cached.city && cached.city.toLowerCase()===city.toLowerCase()){
-      renderBriefing(clear(out), cached.data, true);
-      toast('You look offline. Showing your saved briefing.');
-    } else {
-      out.innerHTML='<div class="empty">'+esc(e.message)+'</div>';
-    }
+    const saved=e.status===404||e.status===400?null:savedFor(ask);
+    status.textContent=saved?(e.offline?'You are offline.':e.message)+' This is the copy saved on '+new Date(saved.savedAt).toLocaleString()+'.':e.message;
+    if(saved) renderBriefing(clear(out),saved.data,saved.savedAt,ask);
   }
 }
-function renderBriefing(box, d, fromCache){
-  const dest=d.destination||{};
-  const head=el('<div class="card"></div>');
-  const where=[dest.country, dest.timezone].filter(Boolean).join(' · ');
-  head.appendChild(el('<div style="display:flex;justify-content:space-between;align-items:center"><div><div style="font-weight:800;font-size:18px">'+esc(dest.name||dest.query||'')+'</div><div class="sub" style="margin:3px 0 0">'+esc(where)+'</div></div>'+(fromCache?'<span class="badge">saved offline</span>':'')+'</div>'));
+// `savedAt` is set for a copy from this device, which can be old: dates that have
+// passed are left out, and the day it was saved is shown.
+function renderBriefing(box, d, savedAt, ask){
+  const dest=d.destination||{}, s=d.sections||{}, stay=d.stay||null, today=dateAt(dest.timezone);
+  const named=p=>[p.name,p.region,p.country].filter(Boolean).join(', ');
+  const head=el('<section class="card"></section>');
+  head.appendChild(el('<div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div><h2 class="card-title" style="font-size:18px;margin:0">'+esc(dest.name||dest.query||'')+'</h2><div class="sub" style="margin:3px 0 0">'+esc([dest.region,dest.country,dest.timezone].filter(Boolean).join(' · '))+'</div></div>'+(savedAt?'<span class="badge">saved '+esc(day(new Date(savedAt).toISOString().slice(0,10)))+'</span>':'')+'</div>'));
+  if(stay) head.appendChild(sub('Your stay: '+esc(days(stay.from,stay.to)),'margin:8px 0 0'));
+  const others=dest.alternatives||[];
+  if(others.length&&!savedAt&&ask){
+    const pick=el('<div class="field" style="margin-top:12px"><label for="c_place">Another place with this name?</label><select id="c_place">'+others.map(p=>'<option value="'+esc(p.id)+'">'+esc(named(p))+'</option>').join('')+'</select></div>');
+    head.appendChild(form([pick],'Use this place','Loading...',async()=>swap('concierge?'+new URLSearchParams({...ask,place:q('c_place')})),'ghost'));
+  }
   box.appendChild(head);
-  const s=d.sections||{};
 
+  const inStay=date=>stay&&date>=stay.from&&date<=stay.to;
   if(s.weather && s.weather.status==='ok' && s.weather.data && s.weather.data.days){
-    const card=el('<div class="card"></div>');
-    card.appendChild(el('<div style="font-weight:700;margin-bottom:10px">Next days</div>'));
-    const row=el('<div class="wx-row"></div>');
-    s.weather.data.days.forEach(day=>{
-      const hi=day.tempMaxC==null?'-':Math.round(day.tempMaxC), lo=day.tempMinC==null?'-':Math.round(day.tempMinC);
-      row.appendChild(el('<div class="wx"><div class="d">'+esc(weekday(day.date))+'</div><div class="i">'+wxIcon(day.description)+'</div><div class="t">'+hi+'° <span>'+lo+'°</span></div></div>'));
+    const c=card('Weather'), ahead=s.weather.data.days.filter(w=>w.date>=today);
+    const line=el('<div class="wx-row" tabindex="0" role="group" aria-label="Forecast by day"></div>');
+    ahead.forEach(w=>{
+      const hi=w.tempMaxC==null?'-':Math.round(w.tempMaxC), lo=w.tempMinC==null?'-':Math.round(w.tempMinC);
+      line.appendChild(el('<div class="wx'+(inStay(w.date)?' stay':'')+'"><div class="d">'+esc(weekday(w.date))+'</div><div class="i" aria-hidden="true">'+wxIcon(w.description)+'</div><span class="sr">'+esc(w.description||'')+'</span><div class="t">'+hi+'° <span>'+lo+'°</span></div>'+(w.precipitationChance==null?'':'<small>'+Math.round(w.precipitationChance)+'% rain</small>')+(w.windMaxKmh==null?'':'<small>'+Math.round(w.windMaxKmh)+' km/h wind</small>')+(inStay(w.date)?'<small class="mark">your stay</small>':'')+'</div>'));
     });
-    card.appendChild(row); box.appendChild(card);
+    if(ahead.length) c.appendChild(line); else c.appendChild(sub('This saved forecast is out of date.'));
+    if(ahead.length&&stay&&stay.to>ahead[ahead.length-1].date) c.appendChild(sub('The forecast reaches '+esc(day(ahead[ahead.length-1].date))+'. Look again closer to '+(stay.from>ahead[ahead.length-1].date?'your trip.':'the end of your stay.'),'margin:10px 0 0;font-size:12px'));
+    box.appendChild(c);
   } else if(s.weather && s.weather.status==='unavailable'){
-    box.appendChild(el('<div class="card"><div class="sub" style="margin:0">Weather is unavailable right now. We say so instead of guessing.</div></div>'));
+    box.appendChild(card()).appendChild(sub('Weather is unavailable right now. We say so instead of guessing.'));
   }
 
-  if(s.holidays && s.holidays.status==='ok' && s.holidays.data && s.holidays.data.holidays && s.holidays.data.holidays.length){
-    const card=el('<div class="card"></div>');
-    card.appendChild(el('<div style="font-weight:700;margin-bottom:6px">Public holidays this year</div>'));
-    card.appendChild(el('<div class="sub" style="margin:0 0 8px;font-size:11px">Shops and museums may close or get busy on these days.</div>'));
-    s.holidays.data.holidays.slice(0,6).forEach(h=>{
-      card.appendChild(el('<div class="kv"><span>'+esc(h.localName||h.name)+'</span><span style="color:var(--muted)">'+esc(h.date)+'</span></div>'));
-    });
-    box.appendChild(card);
+  const h=(s.holidays && s.holidays.status==='ok' && s.holidays.data)||null;
+  const during=(h&&h.duringStay||[]).filter(x=>x.date>=today), upcoming=((h&&h.holidays)||[]).filter(x=>x.date>=today&&!inStay(x.date));
+  const holidayRow=x=>el('<div class="kv"><span>'+esc(x.localName||x.name)+(x.nationwide===false?' (some regions)':'')+'</span><span style="color:var(--muted)">'+esc(day(x.date))+'</span></div>');
+  if(stay&&h){
+    const c=card('Public holidays during your stay');
+    c.appendChild(sub(during.length?'Shops and museums may close or get busy on these days.':h.duringStay?'None'+(stay.from<today?' left':'')+'.':'We could not check the dates of your stay.','margin:0;font-size:12px'));
+    during.forEach(x=>c.appendChild(holidayRow(x))); box.appendChild(c);
+  }
+  if(upcoming.length){
+    const c=card(stay?'Other public holidays':'Upcoming public holidays');
+    if(!stay) c.appendChild(sub('Shops and museums may close or get busy on these days.','margin:0 0 8px;font-size:12px'));
+    upcoming.slice(0,6).forEach(x=>c.appendChild(holidayRow(x))); box.appendChild(c);
   }
 
   if(s.guide && s.guide.status==='ok' && s.guide.data){
-    const g=s.guide.data;
-    const card=el('<div class="card"></div>');
-    card.appendChild(el('<div style="font-weight:700;margin-bottom:8px">About '+esc(g.title)+'</div>'));
-    card.appendChild(el('<div class="sub" style="margin:0;font-size:13px;line-height:1.65">'+esc(g.summary)+'</div>'));
-    card.appendChild(el('<div style="margin-top:10px"><a class="link" href="'+esc(g.url)+'" target="_blank" rel="noopener">Read the full guide</a></div>'));
-    box.appendChild(card);
+    const g=s.guide.data, c=card('About '+esc(g.title));
+    c.appendChild(sub(esc(g.summary),'margin:0;line-height:1.65'));
+    c.appendChild(el('<div style="margin-top:10px"><a class="link" href="'+esc(g.url)+'" target="_blank" rel="noopener">Read the full guide</a></div>'));
+    box.appendChild(c);
   }
 
   if(s.places && s.places.status==='ok' && s.places.data){
-    const p=s.places.data;
-    const card=el('<div class="card"></div>');
-    const labels={see:'Things to see', eat:'Places to eat', cafe:'Cafes nearby', drink:'Bars and pubs', park:'Parks and green space'};
-    card.appendChild(el('<div style="font-weight:700;margin-bottom:4px">'+esc(labels[p.category]||'Nearby')+'</div>'));
-    if(!p.places.length){ card.appendChild(el('<div class="sub" style="margin:6px 0 0">Nothing mapped in this category yet. Try another one.</div>')); }
+    const p=s.places.data, c=card(PLACE_TITLES[p.category]||'Nearby');
+    if(!p.places.length) c.appendChild(sub('Nothing mapped in this category yet. Try another one.'));
     p.places.forEach(pl=>{
-      const line=el('<div class="place"><div class="nm">'+esc(pl.name)+'<small>'+esc(pl.kind||'')+'</small></div></div>');
-      const map=el('<a class="chip" style="font-size:12px;text-decoration:none" href="'+esc(pl.mapUrl)+'" target="_blank" rel="noopener">Map</a>');
-      line.appendChild(map); card.appendChild(line);
+      const links=(/^https?:\/\//i.test(pl.website||'')?'<a class="chip" href="'+esc(pl.website)+'" target="_blank" rel="noopener">Website<span class="sr"> of '+esc(pl.name)+'</span></a>':'')+'<a class="chip" href="'+esc(pl.mapUrl)+'" target="_blank" rel="noopener">Map<span class="sr"> of '+esc(pl.name)+'</span></a>';
+      c.appendChild(el('<div class="place"><div class="nm">'+esc(pl.name)+'<small class="kind">'+esc(String(pl.kind||'').replace(/_/g,' '))+'</small>'+(pl.openingHours?'<small>Open: '+esc(pl.openingHours)+'</small>':'')+'</div>'+links+'</div>'));
     });
-    box.appendChild(card);
+    box.appendChild(c);
   } else if(s.places && s.places.status==='unavailable'){
-    box.appendChild(el('<div class="card"><div class="sub" style="margin:0">Nearby places are unavailable right now.</div></div>'));
+    box.appendChild(card()).appendChild(sub('Nearby places are unavailable right now.'));
   }
 
-  if(Array.isArray(d.attribution) && d.attribution.length){
-    box.appendChild(el('<div class="attribution">'+d.attribution.map(esc).join(' · ')+'</div>'));
-  }
+  if(Array.isArray(d.attribution) && d.attribution.length) box.appendChild(el('<div class="attribution">'+d.attribution.map(esc).join(' · ')+'</div>'));
 }
 
 /* ---------- Account ---------- */
-function signInPrompt(msg){ const c=el('<div class="card"><div class="sub" style="margin:0 0 12px">'+esc(msg)+'</div></div>'); const b=el('<button class="btn">Sign in or join</button>'); b.onclick=()=>go('account'); c.appendChild(b); return c; }
-function renderAccount(v){
-  if(!state.me) return renderAuth(v);
+const LEGAL_LINKS='<p class="links"><a class="link" href="/privacy">Privacy</a> &middot; <a class="link" href="/terms">Terms</a> &middot; <a class="link" href="/v1/trust">Trust commitments</a></p>';
+function signInPrompt(msg){ const c=card(); c.appendChild(sub(esc(msg),'margin:0 0 12px')); c.appendChild(el('<a class="btn" href="#account">Sign in or join</a>')); return c; }
+function renderAccount(v,params){
+  const mode=(params&&params.get('mode'))||'signin';
+  // The emailed link has to work in a browser that is signed in too: signing out ends the link.
+  if(!state.me||mode==='forgot'||(mode==='reset'&&params.get('token'))) return renderAuth(v,mode,params);
   const m=state.me;
-  v.appendChild(el('<h2 class="view-title">Your membership</h2>'));
-  const memberCard=el('<div class="card"></div>');
-  memberCard.appendChild(el('<div style="display:flex;justify-content:space-between;align-items:center"><div><div style="font-weight:700">'+esc(m.email)+'</div><div class="sub" style="margin:4px 0 0">'+esc(m.tierName||m.tier)+' member</div></div><span class="tier '+esc(m.tier)+'">'+esc(m.tier)+'</span></div>'));
-  const ul=el('<ul class="clean"></ul>'); (m.benefits||[]).forEach(b=>ul.appendChild(el('<li>'+esc(b)+'</li>'))); memberCard.appendChild(ul);
-  v.appendChild(memberCard);
+  v.appendChild(heading('Your membership'));
+  const member=card();
+  member.appendChild(el('<div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div style="min-width:0"><h2 class="card-title" style="margin:0;overflow-wrap:anywhere">'+esc(m.email)+'</h2><div class="sub" style="margin:4px 0 0">'+esc(m.tierName||m.tier)+' member</div></div><span class="tier '+esc(m.tier)+'" aria-hidden="true">'+esc(m.tier)+'</span></div>'));
+  const ul=el('<ul class="clean"></ul>'); (m.benefits||[]).forEach(b=>ul.appendChild(el('<li>'+esc(b)+'</li>'))); member.appendChild(ul);
+  v.appendChild(member);
 
-  const plan=el('<div class="card"></div>'); plan.appendChild(el('<div style="font-weight:700;margin-bottom:8px">Membership plan</div>'));
-  if(m.tier!=='gold'){ const g=el('<button class="btn" style="margin-bottom:8px">Upgrade to Globetrotter (gold)</button>'); g.onclick=()=>subscribe('gold'); plan.appendChild(g); }
-  if(m.tier==='free'){ const s=el('<button class="btn ghost">Get Voyager (silver)</button>'); s.onclick=()=>subscribe('silver'); plan.appendChild(s); }
-  if(m.tier!=='free'){ const c=el('<button class="btn danger" style="margin-top:8px">Cancel membership</button>'); c.onclick=cancelSub; plan.appendChild(c); }
-  v.appendChild(plan);
+  const plan=card('Membership plan'); plan.appendChild(sub('Loading...')); v.appendChild(plan);
+  api('/v1/billing').then(b=>renderPlans(plan,b)).catch(e=>{ plan.innerHTML='<h2 class="card-title">Membership plan</h2><div class="sub" style="margin:0">'+(e.status===404?'Paid memberships are not available here.':esc(e.message))+'</div>'; });
 
-  const loy=el('<div class="card"></div>'); loy.innerHTML='<div style="font-weight:700;margin-bottom:6px">Loyalty</div><div class="empty" style="padding:10px">Loading...</div>'; v.appendChild(loy);
+  const loy=card('Loyalty'); v.appendChild(loy);
   api('/v1/loyalty').then(d=>{
-    loy.innerHTML='<div style="font-weight:700;margin-bottom:10px">Loyalty</div>';
-    loy.appendChild(el('<div class="stat"><b>'+d.balance+'</b><span>points &middot; '+d.multiplier+'x earning &middot; '+d.pointsPerUsd+' pts = 1 USD</span></div>'));
-    if(d.balance>0){ const r=el('<button class="btn ghost" style="margin-top:12px">Redeem '+d.balance+' points for credit</button>'); r.onclick=()=>redeem(d.balance); loy.appendChild(r); }
-  }).catch(()=>{ loy.innerHTML='<div class="sub">Loyalty unavailable</div>'; });
+    loy.appendChild(el('<div class="stat"><b>'+Number(d.balance)+'</b><span>points</span></div>'));
+    loy.appendChild(sub('You earn '+Number(d.multiplier)+' per USD on bookings made here. Points cannot be spent yet.'+(d.balance<0?' The balance is below zero because a cancelled trip took back points already used.':''),'margin:8px 0 0;font-size:12px'));
+  }).catch(()=>{ loy.appendChild(sub('Loyalty unavailable')); });
 
-  const watch=el('<div class="card"></div>'); watch.innerHTML='<div style="font-weight:700;margin-bottom:6px">Price watches</div><div id="watchList" class="empty" style="padding:10px">Loading...</div>'; v.appendChild(watch); loadWatches();
+  const watch=card('Price watches'); watch.appendChild(el('<div id="watchList" class="quiet" tabindex="-1">Loading...</div>')); v.appendChild(watch); loadWatches();
 
-  const out=el('<button class="btn ghost" style="margin-top:14px">Sign out</button>'); out.onclick=logout; v.appendChild(out);
-  v.appendChild(el('<div class="sub" style="text-align:center;margin-top:14px"><a class="link" href="/v1/trust">Read our trust commitments</a></div>'));
+  const data=card('Your data');
+  data.appendChild(sub('Everything we store about you, as a file. Or remove it all.'));
+  data.appendChild(el('<a class="btn ghost" style="margin-top:12px" href="/v1/me/export" download="travel-club-data.json">Download my data</a>'));
+  data.appendChild(button('Delete my account','danger',openDeleteAccount)); v.appendChild(data);
+
+  v.appendChild(button('Sign out','ghost',logout));
+  v.appendChild(el(LEGAL_LINKS));
 }
-function renderAuth(v){
-  v.appendChild(el('<h2 class="view-title">Join THE Travel Club</h2>'));
-  v.appendChild(el('<div class="sub">Free to join. Members earn loyalty points and unlock member rates.</div>'));
-  const card=el('<div class="card"></div>');
-  card.appendChild(el('<div class="field"><label>Email</label><input id="a_email" type="email" placeholder="you@example.com"></div>'));
-  card.appendChild(el('<div class="field"><label>Password</label><input id="a_pw" type="password" placeholder="At least 8 characters"></div>'));
-  const join=el('<button class="btn">Create my account</button>'); join.onclick=()=>auth('/v1/auth/signup');
-  const login=el('<button class="btn ghost" style="margin-top:8px">I already have an account</button>'); login.onclick=()=>auth('/v1/auth/login');
-  card.appendChild(join); card.appendChild(login); v.appendChild(card);
+const AUTH={
+  signin:{title:'Sign in',path:'/v1/auth/login',label:'Sign in',done:'Welcome back'},
+  join:{title:'Join THE Travel Club',path:'/v1/auth/signup',label:'Create my account',done:'Welcome to the club'},
+  reset:{title:'Choose a new password',path:'/v1/auth/reset',label:'Save and sign in',done:'Your new password is set'}
+};
+function renderAuth(v,mode,params){
+  if(mode==='forgot') return renderForgot(v);
+  const step=AUTH[mode]||AUTH.signin;
+  v.appendChild(heading(step.title));
+  if(step===AUTH.join) v.appendChild(sub('Free to join. Save price watches and check them from any device.',''));
+  const parts=[];
+  if(step!==AUTH.reset) parts.push(field('a_email','Email','type="email" required autocomplete="username" placeholder="you@example.com"'));
+  parts.push(step===AUTH.signin?field('a_pw','Password','type="password" required autocomplete="current-password"'):field('a_pw','New password','type="password" required minlength="8" autocomplete="new-password"','At least 8 characters'));
+  if(step===AUTH.join) parts.push(sub('By joining you accept the <a class="link" href="/terms">terms</a>. The <a class="link" href="/privacy">privacy notice</a> says what we keep and for how long.','margin:0 2px 12px;font-size:12px'));
+  const c=el('<div class="card"></div>');
+  c.appendChild(form(parts,step.label,'One moment...',async()=>{
+    const secret={password:document.getElementById('a_pw').value};
+    const d=await api(step.path,{method:'POST',body:step===AUTH.reset?{token:params.get('token'),...secret}:{email:q('a_email'),...secret}});
+    if(state.me&&state.me.id!==d.user.id) forgetBriefings(); // the link was for another member
+    state.me=d.user; const next=state.returnTo||'account'; state.returnTo=null;
+    // Replaces this step, so that Back does not return to it.
+    history.replaceState(null,'','#'+next); navigated(); toast(step.done);
+  }));
+  v.appendChild(c);
+  const link=(to,text)=>'<a class="link" href="#account?mode='+to+'">'+text+'</a>';
+  v.appendChild(el('<p class="links">'+(state.me?link('forgot','Ask for a new link')+' &middot; <a class="link" href="#account">Back to your account</a>':step===AUTH.join?'Already a member? '+link('signin','Sign in'):'New here? '+link('join','Create a free account')+' &middot; '+link('forgot','Forgot your password?'))+'</p>'));
+  v.appendChild(el(LEGAL_LINKS));
 }
-async function auth(path){
-  try{ const d=await api(path,{method:'POST',body:{email:q('a_email'),password:q('a_pw')}}); state.me=d.user; toast('Welcome to the club'); go('account'); }
-  catch(e){ toast(e.message); }
+function renderForgot(v){
+  v.appendChild(heading('Reset your password'));
+  v.appendChild(sub('We email you a link that works for 30 minutes.',''));
+  const c=el('<div class="card"></div>');
+  c.appendChild(form([field('a_email','Email','type="email" required autocomplete="username"')],'Email me a link','Sending...',async()=>{
+    await api('/v1/auth/reset-request',{method:'POST',body:{email:q('a_email')}});
+    toast('If that address has an account, a link is on its way. Look in your spam folder too.');
+  }));
+  v.appendChild(c);
+  v.appendChild(el('<p class="links"><a class="link" href="#account">Back to '+(state.me?'your account':'sign in')+'</a></p>'));
 }
-async function logout(){ try{ await api('/v1/auth/logout',{method:'POST'}); }catch(e){} state.me=null; go('search'); }
-async function subscribe(tier){ try{ const d=await api('/v1/billing/subscribe',{method:'POST',body:{tier:tier}}); state.me=d.member; toast('You are now a '+d.member.tierName+' member'); go('account'); }catch(e){ toast(e.message); } }
-async function cancelSub(){ try{ const d=await api('/v1/billing/cancel',{method:'POST'}); state.me=d.member; toast('Membership cancelled'); go('account'); }catch(e){ toast(e.message); } }
-async function redeem(points){ try{ const d=await api('/v1/loyalty/redeem',{method:'POST',body:{points:points}}); toast('Redeemed for '+d.creditUsd+' USD credit'); go('account'); }catch(e){ toast(e.message); } }
+async function logout(){ try{ await api('/v1/auth/logout',{method:'POST'}); }catch(e){ if(e.offline){ toast('You are offline, so you are still signed in. Try again with a connection.'); return; } } state.me=null; forgetBriefings(); go('search'); }
+function openDeleteAccount(){
+  const {dialog,sheet}=openSheet('Delete your account?');
+  sheet.appendChild(sub('This happens at once and cannot be undone. Your trips, points, and price watches are removed, and a paid plan ends without a refund for the current month. A real booking stays valid with the airline or hotel, but you can no longer see or cancel it here. We keep the record of it without your name, as the <a class="link" href="/privacy" target="_blank">privacy notice</a> explains.','margin:0 2px 14px'));
+  sheet.appendChild(form([field('d_pw','Your password','type="password" required autocomplete="current-password"')],'Delete my account','Deleting...',async()=>{
+    await api('/v1/me/delete',{method:'POST',body:{password:document.getElementById('d_pw').value}});
+    dialog.close(); state.me=null; forgetBriefings(); go('search'); toast('Your account and your data were deleted.');
+  },'danger'));
+  sheet.appendChild(button('Keep my account','ghost',()=>dialog.close()));
+}
+
+/* ---------- Membership plans ---------- */
+const UNPAID=['past_due','unpaid','paused','incomplete'];
+function monthly(p){ return 'USD '+Number(p.priceMonthlyUsd).toFixed(2)+' per month'; }
+function renderPlans(box,b){
+  box.innerHTML='<h2 class="card-title">Membership plan</h2>';
+  const held=b.subscriptionTier, unpaid=held&&UNPAID.includes(b.subscriptionStatus);
+  if(unpaid) box.appendChild(sub('Your last payment did not go through, so your paid benefits are paused.','margin:0 0 10px'));
+  else if(held&&b.periodEnd) box.appendChild(sub('Renews on '+esc(new Date(b.periodEnd).toLocaleDateString())+'.','margin:0 0 10px'));
+  if(!b.plans.length) box.appendChild(sub('Paid plans are not on sale yet.'));
+  b.plans.forEach(p=>{
+    const line=el('<div style="padding:10px 0;border-top:1px solid var(--card-border)"><div class="kv"><span><b>'+esc(p.name)+'</b></span><span>'+esc(monthly(p))+'</span></div></div>');
+    if(p.id===held&&!unpaid) line.appendChild(sub('Your current plan'));
+    else if(p.id===held) line.appendChild(button('Pay the open invoice','',()=>subscribe(p.id)));
+    else if(!unpaid) line.appendChild(button((held?'Switch to ':'Choose ')+esc(p.name),'ghost',()=>openPlan(p,b)));
+    box.appendChild(line);
+  });
+  if(held) box.appendChild(button('Cancel membership','danger',()=>openCancelPlan()));
+}
+// Price, renewal, and how to cancel are stated right above the button that agrees to them.
+function openPlan(p,b){
+  const {dialog,sheet}=openSheet(p.name+', '+monthly(p));
+  const ul=el('<ul class="clean"></ul>'); p.benefits.forEach(x=>ul.appendChild(el('<li>'+esc(x)+'</li>'))); sheet.appendChild(ul);
+  if(b.mode!=='live') sheet.appendChild(el('<div class="card" style="text-align:center"><span class="badge demo">DEMO, no real payment</span><div class="sub" style="margin:10px 0 0">'+(b.mode==='test'?'This uses the test page of our payment provider. Only test cards work.':'The plan starts at once and nothing is charged.')+'</div></div>'));
+  const price='USD '+Number(p.priceMonthlyUsd).toFixed(2);
+  sheet.appendChild(sub((b.mode==='live'?'From today, ':'With a real payment, ')+(b.subscriptionTier
+    ?'your current plan changes to '+esc(p.name)+'. The price difference for the rest of this billing month is charged, or credited to later payments, right away. After that you pay '+price
+    :'you pay '+price+' now and '+price)+' every month. It renews automatically until you cancel. You can cancel at any time under Account: the plan then ends right away, and the month already paid is not refunded. The <a class="link" href="/terms" target="_blank">terms</a> apply.','margin:12px 2px'));
+  const label=b.subscriptionTier?'Agree and switch plan':(b.mode==='demo'?'Agree and start the demo plan':'Agree and continue to payment');
+  const ok=button(label,'',async()=>{ ok.disabled=true; if(await subscribe(p.id)) dialog.close(); else ok.disabled=false; });
+  sheet.appendChild(ok); sheet.appendChild(button('Not now','ghost',()=>dialog.close()));
+}
+function openCancelPlan(){
+  const {dialog,sheet}=openSheet('Cancel your membership?');
+  sheet.appendChild(sub('Your paid plan ends right away and you are not charged again. The month already paid is not refunded. Your account, trips, and points stay.'));
+  const ok=button('Cancel membership now','danger',async()=>{ ok.disabled=true; if(await cancelSub()) dialog.close(); else ok.disabled=false; });
+  sheet.appendChild(ok); sheet.appendChild(button('Keep my plan','ghost',()=>dialog.close()));
+}
+const subscribeKeys={};
+// Returns true once the request was accepted.
+async function subscribe(tier){
+  // Keep the key while the outcome is open, so another tap asks about the same attempt.
+  const key=subscribeKeys[tier]||(subscribeKeys[tier]=requestKey());
+  try{
+    const d=await api('/v1/billing/subscribe',{method:'POST',key:key,body:{tier:tier}});
+    delete subscribeKeys[tier];
+    if(d.checkoutUrl){ location.assign(d.checkoutUrl); return true; }
+    const before=state.me&&state.me.tier; state.me=d.member; go('account');
+    if(d.member.tier!==before) toast('You are now a '+d.member.tierName+' member'); else awaitPlan();
+    return true;
+  }catch(e){ if(e.status && e.status<500 && e.status!==409) delete subscribeKeys[tier]; toast(e.message); return false; }
+}
+// The plan changes when the payment provider confirms the payment, usually within seconds.
+async function awaitPlan(){
+  const before=state.me&&state.me.tier; toast('Waiting for the payment to be confirmed...');
+  for(let i=0;i<10;i++){
+    await new Promise(r=>setTimeout(r,3000));
+    let m; try{ m=await api('/v1/me'); }catch{ continue; }
+    if(m.tier!==before){ state.me=m; toast('You are now a '+m.tierName+' member'); if(state.view==='account') render(); else setTabs(); return; }
+  }
+  toast('The payment is not confirmed yet. Your plan updates here as soon as it is.');
+}
+async function cancelSub(){ try{ const d=await api('/v1/billing/cancel',{method:'POST'}); state.me=d.member; go('account'); toast('Membership cancelled'); return true; }catch(e){ toast(e.message); return false; } }
 
 /* ---------- Watches ---------- */
 async function createWatch(){
   if(!state.lastQuery){ toast('Run a search first'); return; }
-  try{ await api('/v1/alerts',{method:'POST',body:Object.assign({type:state.lastQuery.type},state.lastQuery.query)}); toast('Watching this search'); }
-  catch(e){ toast(e.message); }
+  const watched=state.lastQuery;
+  // Offers come cheapest first. Demo prices never trigger a watch.
+  const live=state.offers.find(o=>o.freshness!=='demo'&&o.price&&o.price.total!=null);
+  const currency=(live&&live.price.currency)||'USD';
+  const now=!live?'':(state.found&&state.found.priceComparable?'Lowest now: ':live.price.estimated?'Current estimate: ':'Current price: ')+esc(money(live.price));
+  let pushKey=null;
+  if('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && Notification.permission!=='denied'){
+    try{ pushKey=(await api('/v1/alerts')).pushPublicKey; }catch{}
+  }
+  const {dialog,sheet}=openSheet('Watch this price');
+  sheet.appendChild(sub(now||'These are demo prices. The watch starts working once a live source covers this search.',''));
+  const parts=[field('w_target','Your target total ('+esc(currency)+')','type="number" min="1" step="any" inputmode="decimal" required')];
+  if(pushKey) parts.push(el('<label style="display:flex;gap:10px;align-items:center;margin-bottom:12px"><input id="w_push" type="checkbox" style="appearance:auto;-webkit-appearance:auto;width:20px;height:20px;padding:0;flex:none"> Notify me on this device</label>'));
+  if(!watched.query.date&&!watched.query.checkin) parts.push(sub('This search has no date, so the watch ends after 90 days.','margin:0 2px 8px;font-size:12px'));
+  parts.push(sub('We check regularly and mark the watch under Account, Price watches when the total reaches your target. We do not send email.','margin:0 2px 14px;font-size:12px'));
+  sheet.appendChild(form(parts,'Start watching','Saving...',async()=>{
+    const target=Number(q('w_target'));
+    if(!(target>0)) throw new Error('Enter the price you are waiting for');
+    const body=Object.assign({type:watched.type},watched.query,{threshold:target,currency:currency});
+    if(pushKey && document.getElementById('w_push').checked) body.pushEndpoint=await pushEndpoint(pushKey);
+    const a=await api('/v1/alerts',{method:'POST',body:body});
+    dialog.close(); toast(a.triggered?'Already at or below your target':'Watching. See it under Account, Price watches');
+  }));
+}
+// Asks for permission and returns where this browser receives notifications.
+async function pushEndpoint(key){
+  if(await Notification.requestPermission()!=='granted') throw new Error('Notifications are blocked in this browser. Untick the box to save the watch without them.');
+  const push=(await navigator.serviceWorker.ready).pushManager;
+  const subscribe=()=>push.subscribe({userVisibleOnly:true, applicationServerKey:key});
+  try{ return (await subscribe()).endpoint; }
+  catch{
+    // A subscription made with an earlier server key has to go first.
+    const old=await push.getSubscription(); if(!old) throw new Error('This browser could not turn on notifications. Untick the box to save the watch without them.');
+    await old.unsubscribe(); return (await subscribe()).endpoint;
+  }
+}
+function watchStatus(a){
+  if(!a.active) return '<span class="badge">ended</span>';
+  return a.triggered?'<span class="badge live">target reached</span>':'<span class="badge">watching</span>';
 }
 async function loadWatches(){
   const box=document.getElementById('watchList'); if(!box) return;
   try{
-    const d=await api('/v1/alerts'); box.classList.remove('empty'); box.innerHTML='';
-    if(!d.alerts.length){ box.innerHTML='<div class="sub">No watches yet. Tap "Watch price" on a search.</div>'; return; }
+    const d=await api('/v1/alerts'); box.innerHTML='';
+    if(!d.alerts.length){ box.appendChild(sub('No watches yet. Choose "Watch price" on a search.')); return; }
     d.alerts.forEach(a=>{
-      const desc=a.type==='flights'?((a.query&&a.query.from)+' to '+(a.query&&a.query.to)):((a.query&&a.query.city)||a.type);
-      const line=el('<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid var(--card-border)"><span>'+esc(desc)+' <span class="badge">'+esc(a.type)+'</span></span></div>');
-      const del=el('<button class="chip" style="font-size:12px">Remove</button>'); del.onclick=async()=>{ try{ await api('/v1/alerts?id='+encodeURIComponent(a.id),{method:'DELETE'}); loadWatches(); }catch(e){ toast(e.message); } };
+      const asked=a.query||{}, desc=a.type==='flights'?asked.from+' to '+asked.to:(asked.city||a.type);
+      const when=days(asked.date||asked.checkin,asked.returnDate||asked.checkout||asked.dropoff)||(a.active&&a.endsAt?'until '+days(new Date(a.endsAt).toISOString().slice(0,10)):'');
+      const target=a.threshold==null?'No target set':'Target '+esc(money({total:a.threshold,currency:a.currency}));
+      const last=a.lastPrice==null?'no live price seen yet':'last price '+esc(money({total:a.lastPrice,currency:a.currency}));
+      const line=el('<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--card-border)"><div>'+esc(desc)+' '+watchStatus(a)+'<div class="sub" style="margin:3px 0 0;font-size:12px">'+esc([a.type,when].filter(Boolean).join(' '))+' &middot; '+target+' &middot; '+last+(a.pushConfigured?' &middot; notifies a device':'')+'</div></div></div>');
+      const del=el('<button type="button" class="chip">Remove<span class="sr"> the watch for '+esc(desc)+'</span></button>');
+      del.onclick=async()=>{ try{ await api('/v1/alerts?id='+encodeURIComponent(a.id),{method:'DELETE'}); await loadWatches(); box.focus(); toast('Watch removed'); }catch(e){ toast(e.message); } };
       line.appendChild(del); box.appendChild(line);
     });
-  }catch(e){ box.innerHTML='<div class="sub">'+esc(e.message)+'</div>'; }
+  }catch(e){ box.innerHTML=''; box.appendChild(sub(esc(e.message))); }
 }
 
 boot();

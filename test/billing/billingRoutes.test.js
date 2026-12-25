@@ -8,6 +8,7 @@ import { AccountStore } from '../../src/accounts/accountStore.js';
 import { AccountService } from '../../src/accounts/accountService.js';
 import { createSessionManager } from '../../src/accounts/sessions.js';
 import { createBillingService } from '../../src/billing/index.js';
+import { fakeStripe } from '../helpers/fakeStripe.js';
 import { createHmac } from 'node:crypto';
 import { KeyedRateLimiter } from '../../src/utils/rateLimit.js';
 
@@ -34,7 +35,7 @@ function stripeSig(secret, payload) {
 
 async function withServer(stack, fn) {
   const config = { allowedOrigins: ['*'], requireApiKey: false, apiKeys: [], sessionTtlMs: 604800000, cookieSecure: false };
-  const server = createServer((req, res) => handleRequest(req, res, { engine, brand, logger, config, accountService: stack.accountService, billingService: stack.billingService, writeLimiter: stack.writeLimiter }));
+  const server = createServer((req, res) => handleRequest(req, res, { engine, brand, logger, config, accountService: stack.accountService, billingService: stack.billingService, writeLimiter: stack.writeLimiter, auditLog: stack.auditLog }));
   server.listen(0);
   await once(server, 'listening');
   const { port } = server.address();
@@ -110,6 +111,31 @@ test('a correctly signed webhook is accepted and applied', async () => {
     const good = await fetch(`${base}/v1/billing/webhook`, { method: 'POST', headers: { 'content-type': 'application/json', 'stripe-signature': stripeSig(secret, payload) }, body: payload });
     assert.equal(good.status, 200);
     assert.equal((await good.json()).data.applied, false);
+  });
+});
+
+test('over HTTP, only the signed webhook turns a payment into a tier, and it is audited', async () => {
+  const stripe = fakeStripe();
+  const store = new AccountStore({});
+  const keys = { stripeSecretKey: 'sk_test_x', stripeWebhookSecret: 'whsec_x', stripePriceSilver: 'price_s', stripePriceGold: 'price_g', appUrl: 'http://localhost:3000' };
+  const audited = [];
+  const stack = {
+    accountService: new AccountService({ store, sessions: createSessionManager({ secret: 'billing-test-secret' }) }),
+    billingService: createBillingService({ ...billingConfig, ...keys }, store, { fetchJson: stripe.fetchJson }),
+    auditLog: { record: (event) => audited.push(event.action) }
+  };
+  await withServer(stack, async (base) => {
+    const cookie = `tc_session=${await signIn(base)}`;
+    const tier = async () => (await (await fetch(`${base}/v1/me`, { headers: { cookie } })).json()).data.tier;
+    const sub = await fetch(`${base}/v1/billing/subscribe`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: '{"tier":"gold"}' });
+    assert.equal((await sub.json()).data.checkoutUrl, 'https://checkout.stripe.com/c/cs_1');
+    const payload = JSON.stringify({ type: 'customer.subscription.created', data: { object: { id: stripe.pay() } } });
+    const deliver = (signature) => fetch(`${base}/v1/billing/webhook`, { method: 'POST', headers: { 'content-type': 'application/json', 'stripe-signature': signature }, body: payload });
+    assert.equal((await deliver(stripeSig('whsec_wrong', payload))).status, 401);
+    assert.equal(await tier(), 'free');
+    assert.equal((await deliver(stripeSig('whsec_x', payload))).status, 200);
+    assert.equal(await tier(), 'gold');
+    assert.ok(audited.includes('billing.granted'));
   });
 });
 

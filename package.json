@@ -7,13 +7,15 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test",
+    "test:browser": "node --test browser/app.js",
     "coverage": "node --test --experimental-test-coverage",
     "smoke:live": "node scripts/liveSmoke.js",
-    "lint": "find . -path ./node_modules -prune -o -name \"*.js\" -print | xargs -r -n 1 node --check",
+    "vapid:keys": "node scripts/generateVapidKeys.js",
+    "lint": "eslint --max-warnings 0",
     "check": "npm run lint && npm test"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "keywords": [
     "travel",
@@ -22,5 +24,14 @@
     "cars",
     "aggregator"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "playwright": "1.63.0"
+  }
 }

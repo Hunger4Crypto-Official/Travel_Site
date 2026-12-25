@@ -18,15 +18,25 @@
 //     null (a disabled marker). Callers treat null as "no enrichment available"
 //     and carry on without inventing data.
 //   - Bad input throws an Error with `.statusCode = 400`.
+//   - Results are cached, including "nothing found", and callers that ask for the
+//     same thing at once share one upstream call. Failures are not cached.
 //   - Any upstream failure or malformed response is wrapped into an Error with
 //     `.statusCode = 502` and a safe, generic message. Upstream error detail is
 //     kept only on `.cause` and never placed in the client-facing message.
 //   - A destination that simply has no guide page (or an empty extract) is not
 //     an error: guide() returns null and the caller carries on.
+//   - Wikivoyage gives the plain title to the best known place of a name and
+//     titles the others after their region or country, as in "Paris (Texas)". The
+//     plain title is only used for the best match, and a page that merely lists
+//     places of that name is not a guide.
+
+import { MemoryCache } from '../utils/cache.js';
 
 const BASE_URL = 'https://en.wikivoyage.org';
 const SOURCE_LABEL = 'Wikivoyage (enrichment only)';
 const ATTRIBUTION = 'Guide text from Wikivoyage, CC BY-SA 4.0';
+const CACHE_MAX_ENTRIES = 1000;
+const CACHE_TTL_MS = 86400000;
 const MAX_DESTINATION_LENGTH = 120;
 const MAX_SUMMARY_LENGTH = 1200;
 const ELLIPSIS = '…';
@@ -72,24 +82,34 @@ export function createGuides({
   fetchJson = null,
   enabled = false,
   timeoutMs = 5000,
-  now = () => Date.now()
+  now = () => Date.now(),
+  cache = new MemoryCache({ maxEntries: CACHE_MAX_ENTRIES, now })
 } = {}) {
   const client = typeof fetchJson === 'function' ? fetchJson : null;
   const active = enabled === true && client !== null;
 
-  // Fetch the intro of the Wikivoyage guide page for one destination.
+  // Fetch the intro of the Wikivoyage guide page for one destination. `bestMatch`
+  // is false for a place that shares its name with a better known one.
   // Returns null when the enricher is disabled or no guide page exists,
   // a normalized result on success, throws a 400-style Error on bad input
   // and a 502-style Error on any upstream problem.
-  async function guide(destination) {
+  async function guide(destination, { region = null, country = null, bestMatch = true } = {}) {
     if (!active) return null;
 
     const name = normalizeDestination(destination);
+    const qualified = [region, country].filter(Boolean).map((area) => `${name} (${area})`);
+    for (const title of bestMatch ? [name, ...qualified] : qualified) {
+      const found = await cache.remember(title, () => fetchGuide(title), CACHE_TTL_MS);
+      if (found) return found;
+    }
+    return null;
+  }
 
+  async function fetchGuide(name) {
     let payload;
     try {
       payload = await client(
-        `${BASE_URL}/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&redirects=1&format=json&formatversion=2&titles=${encodeURIComponent(name)}`,
+        `${BASE_URL}/w/api.php?action=query&prop=extracts%7Cpageprops&ppprop=disambiguation&exintro=1&explaintext=1&redirects=1&format=json&formatversion=2&titles=${encodeURIComponent(name)}`,
         {
           timeoutMs,
           headers: { accept: 'application/json' }
@@ -113,6 +133,8 @@ export function createGuides({
     const page = payload.query.pages[0];
     if (!page || typeof page !== 'object') return null;
     if (page.missing) return null;
+    // Lists the places of that name; the property is there with an empty value.
+    if (page.pageprops && 'disambiguation' in page.pageprops) return null;
     if (typeof page.extract !== 'string') return null;
 
     const extract = page.extract.trim();

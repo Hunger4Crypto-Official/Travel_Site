@@ -1,4 +1,5 @@
 import { randomUUID, timingSafeEqual, createHash } from 'node:crypto';
+import { isIPv6 } from 'node:net';
 
 export function createRequestContext(req) {
   return {
@@ -10,7 +11,7 @@ export function createRequestContext(req) {
 export function responseHeaders({ requestId, origin, allowedOrigins = [] }) {
   const headers = {
     'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
-    'access-control-allow-headers': 'content-type, x-request-id, x-api-key, authorization',
+    'access-control-allow-headers': 'content-type, x-request-id, x-api-key, authorization, idempotency-key',
     'cache-control': 'no-store',
     'content-security-policy': "default-src 'none'; frame-ancestors 'none'",
     'referrer-policy': 'no-referrer',
@@ -48,6 +49,30 @@ export function authenticate(req, { requireApiKey = false, apiKeys = [] } = {}) 
   return matched
     ? { ok: true, principal: `api-key:${fingerprint(presented)}` }
     : { ok: false, statusCode: 403, message: 'Forbidden' };
+}
+
+// What an address counts as in a per-address limit. One IPv6 connection usually
+// controls all addresses that share its first 64 bits, so those count as one. An
+// IPv4 address that a dual-stack socket reports as ::ffff:a.b.c.d is that IPv4
+// address. Some proxies add the port, which changes with every connection.
+export function addressKey(address) {
+  const bare = address.replace(/^\[(.*)\](?::\d+)?$/, '$1').replace(/^(\d+(?:\.\d+){3}):\d+$/, '$1');
+  if (!isIPv6(bare)) return bare;
+  const groups = ipv6Groups(bare);
+  if (groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff) {
+    return groups.slice(6).flatMap((group) => [group >> 8, group & 255]).join('.');
+  }
+  return `${groups.slice(0, 4).map((group) => group.toString(16)).join(':')}::/64`;
+}
+
+// The eight numbers of a valid IPv6 address, however it is written.
+function ipv6Groups(address) {
+  const [head, tail] = address
+    .replace(/%.*$/, '')
+    .replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_, a, b, c, d) => `${(a * 256 + Number(b)).toString(16)}:${(c * 256 + Number(d)).toString(16)}`)
+    .split('::')
+    .map((part) => part.split(':').filter(Boolean).map((group) => Number.parseInt(group, 16)));
+  return tail ? [...head, ...Array(8 - head.length - tail.length).fill(0), ...tail] : head;
 }
 
 function safeEqual(expected, actual) {

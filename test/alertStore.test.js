@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AlertStore } from '../src/utils/alertStore.js';
 
+const DAY_MS = 86400000;
+
 // Deterministic id/clock helpers so nothing depends on real time or randomness.
 function counterId() {
   let n = 0;
@@ -23,9 +25,12 @@ test('create fills defaults and stamps id/createdAt from injected factory and cl
     threshold: null,
     currency: null,
     notifyUrl: null,
+    pushEndpoint: null,
     createdAt: 111,
+    endsAt: 111 + 90 * DAY_MS,
     active: true,
     lastPrice: null,
+    lastPriceAt: null,
     triggered: false,
     lastTriggeredAt: null,
     lastCheckedAt: null
@@ -108,16 +113,66 @@ test('update shallow-merges into an existing watch and returns null when missing
   assert.equal(store.update('missing'), null); // zero-patch default path
 });
 
-test('maxEntries evicts the oldest by createdAt', () => {
-  let clock = 100;
-  const store = new AlertStore({ maxEntries: 2, now: () => (clock += 1), idFactory: counterId() });
-  const first = store.create({ type: 'flights' });
-  const second = store.create({ type: 'hotels' });
-  const third = store.create({ type: 'cars' });
-  assert.equal(store.get(first.id), null); // oldest evicted
-  assert.ok(store.get(second.id));
-  assert.ok(store.get(third.id));
+test('a full store refuses new watches and keeps every saved one', () => {
+  const store = new AlertStore({ maxEntries: 2, idFactory: counterId() });
+  const first = store.create({ type: 'flights', owner: 'a' });
+  store.create({ type: 'hotels', owner: 'b' });
+  assert.throws(() => store.create({ type: 'cars', owner: 'c' }), (err) => err.statusCode === 503 && err.expose === true);
+  assert.ok(store.get(first.id));
   assert.equal(store.watches.size, 2);
+  store.remove(first.id, 'a');
+  assert.ok(store.create({ type: 'cars', owner: 'c' }));
+});
+
+test('a watch ends after its day of travel, or after 90 days without one', () => {
+  let clock = Date.parse('2026-06-01T12:00:00Z');
+  const store = new AlertStore({ now: () => clock, idFactory: counterId() });
+  const running = () => store.activeWatches().map((watch) => watch.id);
+  const flight = store.create({ type: 'flights', owner: 'a', query: { date: '2026-06-10' } });
+  const stay = store.create({ type: 'hotels', owner: 'a', query: { checkin: '2026-06-11', checkout: '2026-07-20' } });
+  const undated = store.create({ type: 'cars', owner: 'a', query: { city: 'Rome' } });
+  assert.equal(undated.endsAt, clock + 90 * DAY_MS);
+  clock = Date.parse('2026-06-10T23:59:59Z');
+  assert.deepEqual(running(), [flight.id, stay.id, undated.id]);
+  clock += 1000;
+  assert.deepEqual(running(), [stay.id, undated.id]);
+  clock = undated.endsAt;
+  assert.deepEqual(running(), []);
+});
+
+test('ended watches free both limits, stay listed for four weeks, and are then deleted', () => {
+  let clock = 0;
+  const store = new AlertStore({ maxEntries: 3, maxPerOwner: 2, now: () => clock, idFactory: counterId() });
+  for (const owner of ['a', 'a', 'b']) store.create({ type: 'cars', owner });
+  assert.throws(() => store.create({ type: 'cars', owner: 'a' }), (err) => err.statusCode === 409);
+  assert.throws(() => store.create({ type: 'cars', owner: 'c' }), (err) => err.statusCode === 503);
+
+  clock = 91 * DAY_MS; // only ended watches are left
+  for (const owner of ['a', 'a', 'c']) store.create({ type: 'cars', owner });
+  assert.equal(store.list('a').length, 4);
+  assert.throws(() => store.create({ type: 'cars', owner: 'a' }), (err) => err.statusCode === 409);
+  assert.equal(store.removeEnded(), 0);
+
+  clock = 118 * DAY_MS;
+  assert.equal(store.removeEnded(), 3);
+  assert.deepEqual([store.list('a').length, store.list('b').length], [2, 0]);
+});
+
+test('watches saved without an end get one when they are loaded', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'alert-store-')), 'watches.jsonl');
+  writeFileSync(file, `${JSON.stringify({ id: 'dated', owner: 'a', type: 'flights', query: { date: '2026-06-10' }, createdAt: 1 })}\n${JSON.stringify({ id: 'undated', owner: 'a', type: 'cars', query: {}, createdAt: 2 })}\n`);
+  const now = Date.parse('2026-06-01T00:00:00Z');
+  const store = new AlertStore({ filePath: file, now: () => now, idFactory: counterId() });
+  assert.equal(store.get('dated').endsAt, Date.parse('2026-06-11T00:00:00Z'));
+  assert.equal(store.get('undated').endsAt, now + 90 * DAY_MS);
+});
+
+test('one owner cannot take more than their share', () => {
+  const store = new AlertStore({ maxPerOwner: 2, idFactory: counterId() });
+  store.create({ type: 'flights', owner: 'a' });
+  store.create({ type: 'flights', owner: 'a' });
+  assert.throws(() => store.create({ type: 'flights', owner: 'a' }), (err) => err.statusCode === 409);
+  assert.ok(store.create({ type: 'flights', owner: 'b' }));
 });
 
 test('activeWatches returns every watch that is not explicitly inactive, across owners', () => {
@@ -144,17 +199,17 @@ test('persists to JSONL and reloads across owners', () => {
   assert.equal(reloaded.list('b').length, 1);
 });
 
-test('reload skips malformed and id-less lines, and trims to maxEntries by createdAt', () => {
+test('reload skips malformed, id-less, and ownerless lines, and keeps every watch even over the limit', () => {
   const dir = mkdtempSync(join(tmpdir(), 'alert-store-'));
   const file = join(dir, 'watches.jsonl');
   const good = [1, 2, 3].map((createdAt) => JSON.stringify({ id: `w${createdAt}`, owner: 'a', type: 'cars', createdAt, active: true }));
   // Two stampless rows so the sort comparator exercises the createdAt fallback on both sides.
   const noStamp = ['w0a', 'w0b'].map((id) => JSON.stringify({ id, owner: 'a', type: 'cars', active: true }));
-  writeFileSync(file, `${good.join('\n')}\n${noStamp.join('\n')}\nnot json\n{"noId":true}\nnull\n\n`);
+  writeFileSync(file, `${good.join('\n')}\n${noStamp.join('\n')}\nnot json\n{"id":"old","owner":"anonymous","type":"cars"}\n{"noId":true}\nnull\n\n`);
 
   const store = new AlertStore({ filePath: file, maxEntries: 2, now: () => 1, idFactory: counterId() });
-  assert.deepEqual(store.list('a').map((w) => w.id), ['w3', 'w2']); // newest two kept, most-recent-first
-  assert.equal(store.watches.size, 2);
+  assert.deepEqual(store.list('a').map((w) => w.id).sort(), ['w0a', 'w0b', 'w1', 'w2', 'w3']);
+  assert.throws(() => store.create({ type: 'cars', owner: 'b' }), (err) => err.statusCode === 503);
 });
 
 test('a missing file is a no-op and an absent filePath skips persistence', () => {

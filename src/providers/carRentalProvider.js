@@ -1,4 +1,5 @@
 import { BaseProvider } from './baseProvider.js';
+import { apiRejection } from './apiRejection.js';
 import { normalizeOffer } from '../engine/normalizers.js';
 import { fetchJson } from '../utils/httpClient.js';
 
@@ -76,6 +77,7 @@ export class CarRentalProvider extends BaseProvider {
       headers: this.headers()
     });
 
+    if (payload?.status === false) throw apiRejection('Car rental', payload);
     const entries = Array.isArray(payload?.data) ? payload.data : [];
     let location = null;
     for (const entry of entries) {
@@ -119,7 +121,7 @@ export class CarRentalProvider extends BaseProvider {
     });
 
     if (payload && payload.status === false) {
-      throw new Error(`Car rental error: ${describeApiError(payload)}`);
+      throw apiRejection('Car rental', payload);
     }
     const results = Array.isArray(payload?.data?.search_results) ? payload.data.search_results : [];
     return results.slice(0, MAX_CARS)
@@ -196,11 +198,4 @@ function isoDate(date) {
 
 function slug(value) {
   return String(value).trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'car';
-}
-
-function describeApiError(payload) {
-  const message = Array.isArray(payload.message)
-    ? payload.message.map((m) => (typeof m === 'string' ? m : JSON.stringify(m))).join('; ')
-    : payload.message;
-  return message || 'request rejected';
 }

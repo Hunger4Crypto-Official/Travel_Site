@@ -19,13 +19,19 @@
 //     null (a disabled marker). Callers treat null as "no enrichment available"
 //     and carry on without inventing data.
 //   - Bad input throws an Error with `.statusCode = 400`.
+//   - Results are cached, including "nothing found", and callers that ask for the
+//     same thing at once share one upstream call. Failures are not cached.
 //   - Any upstream failure or malformed response is wrapped into an Error with
 //     `.statusCode = 502` and a safe, generic message. Upstream error detail is
 //     kept only on `.cause` and never placed in the client-facing message.
 
+import { MemoryCache } from '../utils/cache.js';
+
 const BASE_URL = 'https://overpass-api.de/api/interpreter';
 const SOURCE_LABEL = 'OpenStreetMap via Overpass (enrichment only)';
 const ATTRIBUTION = 'Map data (c) OpenStreetMap contributors (ODbL 1.0)';
+const CACHE_MAX_ENTRIES = 1000;
+const CACHE_TTL_MS = 86400000; // the map changes slowly
 const MIN_RADIUS_M = 100;
 const MAX_RADIUS_M = 5000;
 const MIN_LIMIT = 1;
@@ -130,10 +136,15 @@ function normalizePlace(element, category) {
     kind,
     latitude,
     longitude,
-    website: typeof tags.website === 'string' ? tags.website : null,
+    website: webLink(tags.website),
     openingHours: typeof tags.opening_hours === 'string' ? tags.opening_hours : null,
     mapUrl: `https://www.openstreetmap.org/${element.type}/${element.id}`
   };
+}
+
+// Anybody can edit the map, so only a plain web address is passed on.
+function webLink(value) {
+  return typeof value === 'string' && /^https?:\/\/[^/]/i.test(value) ? value : null;
 }
 
 // Factory. `fetchJson` is injected so tests never touch the network; it must
@@ -142,7 +153,8 @@ export function createPlaces({
   fetchJson = null,
   enabled = false,
   timeoutMs = 8000,
-  now = () => Date.now()
+  now = () => Date.now(),
+  cache = new MemoryCache({ maxEntries: CACHE_MAX_ENTRIES, now })
 } = {}) {
   const client = typeof fetchJson === 'function' ? fetchJson : null;
   const active = enabled === true && client !== null;
@@ -159,7 +171,14 @@ export function createPlaces({
     const resolvedCategory = normalizeCategory(category);
     const radius = normalizeRadius(radiusM);
     const resolvedLimit = normalizeLimit(limit);
+    return cache.remember(
+      `${resolvedCategory}:${lat},${lon},${radius},${resolvedLimit}`,
+      () => fetchNearby(lat, lon, resolvedCategory, radius, resolvedLimit),
+      CACHE_TTL_MS
+    );
+  }
 
+  async function fetchNearby(lat, lon, resolvedCategory, radius, resolvedLimit) {
     // Overpass QL: one around-filter per selector, union of all matches.
     // We over-fetch (limit * 2) because unnamed elements and duplicate names
     // are dropped during normalization.

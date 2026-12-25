@@ -60,12 +60,22 @@ test('sandbox book returns a deterministic simulated booking with no network', a
 
 // --- Sandbox cancel ---------------------------------------------------------
 
-test('sandbox cancel returns a deterministic cancellation with no network', async () => {
+test('sandbox cancellation is simulated in both steps with no network', async () => {
   let called = false;
   const adapter = createDuffelAdapter({ fetchJson: () => { called = true; } });
-  const result = await adapter.cancel({ providerRef: 'duffel_sandbox_off_1' });
+  const none = { amount: null, currency: null };
+  assert.deepEqual(await adapter.quoteCancel({ providerRef: 'duffel_sandbox_off_1' }), { quoteId: null, refund: none, expiresAt: null });
+  assert.deepEqual(await adapter.confirmCancel({ providerRef: 'duffel_sandbox_off_1' }), { status: 'cancelled', refund: none });
   assert.equal(called, false);
-  assert.deepEqual(result, { status: 'cancelled', refund: { amount: null, currency: null }, live: false });
+});
+
+test('a real booking is never reported cancelled without a connection, nor a simulated one sent to Duffel', async () => {
+  const off = createDuffelAdapter();
+  for (const step of ['quoteCancel', 'confirmCancel']) {
+    await assert.rejects(() => off[step]({ providerRef: 'ord_1', quoteId: 'ore_1' }), (err) => err.statusCode === 502 && err.refused && /still active/.test(err.message));
+  }
+  const on = createDuffelAdapter({ token: 'duffel_test_x', fetchJson: async () => { throw new Error('not expected'); } });
+  assert.equal((await on.confirmCancel({ providerRef: 'duffel_sandbox_off_1' })).status, 'cancelled');
 });
 
 // --- Validation errors ------------------------------------------------------
@@ -184,15 +194,28 @@ test('live book posts to Duffel and maps the order response', async () => {
 });
 
 test('live book falls back to the offer price when the order omits totals', async () => {
-  const fetchJson = async () => null; // response has no data at all
+  const fetchJson = async () => ({ data: { id: 'ord_1' } });
   const adapter = createDuffelAdapter({ token: 'live_tok', fetchJson });
   const offer = sampleOffer();
   const result = await adapter.book({ offer, passengers: validPassengers, contact: validContact });
 
-  assert.equal(result.providerRef, undefined);
+  assert.equal(result.providerRef, 'ord_1');
   assert.equal(result.confirmation, undefined);
   assert.deepEqual(result.bookedPrice, { total: offer.price.total, currency: offer.price.currency });
   assert.equal(result.live, true);
+});
+
+test('live book without an order id in the answer is an error, not a confirmed booking', async () => {
+  const adapter = createDuffelAdapter({ token: 'live_tok', fetchJson: async () => null });
+  await assert.rejects(() => adapter.book({ offer: sampleOffer(), passengers: validPassengers, contact: validContact }), (err) => err.statusCode === 502);
+});
+
+test('a fare from another source is refused before anything is sent', async () => {
+  let called = false;
+  const adapter = createDuffelAdapter({ token: 'live_tok', fetchJson: async () => { called = true; } });
+  assert.equal(adapter.canBook(sampleOffer()), true);
+  await assert.rejects(() => adapter.book({ offer: sampleOffer({ id: 'skyscanner-1' }), passengers: validPassengers, contact: validContact }), (err) => err.statusCode === 400);
+  assert.equal(called, false);
 });
 
 test('live book wraps upstream failures into a 502 without leaking the cause', async () => {
@@ -212,61 +235,75 @@ test('live book wraps upstream failures into a 502 without leaking the cause', a
 
 // --- Live cancel ------------------------------------------------------------
 
-test('live cancel posts to Duffel and maps the refund', async () => {
+const CANCELLATION = { id: 'ore_1', order_id: 'ord_1', refund_amount: '90.80', refund_currency: 'GBP', expires_at: '2027-01-17T10:42:14Z', confirmed_at: null };
+const confirmed = { data: { ...CANCELLATION, confirmed_at: '2027-01-17T10:00:00Z' } };
+const failure = (statusCode) => Object.assign(new Error(`upstream ${statusCode}`), { statusCode });
+
+// Answers the confirm and lookup calls in turn; an Error is thrown.
+function cancelling({ confirm, lookup }) {
   const calls = [];
-  const fetchJson = async (url, options) => {
-    calls.push({ url, options });
-    return { data: { refund_amount: '540.00', refund_currency: 'USD' } };
+  const answer = (value) => { if (value instanceof Error) throw value; return value; };
+  const fetchJson = async (url, { method = 'GET', headers }) => {
+    calls.push(`${method} ${url.replace('https://api.duffel.com/air/', '')}`);
+    assert.equal(headers.Authorization, 'Bearer live_tok');
+    return answer(method === 'GET' ? lookup : confirm);
   };
   const adapter = createDuffelAdapter({ token: 'live_tok', fetchJson });
-  const result = await adapter.cancel({ providerRef: 'ord_abc123' });
+  return { calls, run: () => adapter.confirmCancel({ providerRef: 'ord_1', quoteId: 'ore_1' }) };
+}
 
-  assert.deepEqual(result, {
-    status: 'cancelled',
-    refund: { amount: '540.00', currency: 'USD' },
-    live: true
-  });
+test('quoting a cancellation asks Duffel for the refund and its deadline', async () => {
+  const calls = [];
+  const adapter = createDuffelAdapter({ token: 'live_tok', fetchJson: async (url, options) => { calls.push({ url, options }); return { data: CANCELLATION }; } });
+  assert.deepEqual(await adapter.quoteCancel({ providerRef: 'ord_1' }), { quoteId: 'ore_1', refund: { amount: 90.8, currency: 'GBP' }, expiresAt: Date.parse('2027-01-17T10:42:14Z') });
+  assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://api.duffel.com/air/order_cancellations');
-  assert.equal(calls[0].options.headers.Authorization, 'Bearer live_tok');
-  assert.deepEqual(JSON.parse(calls[0].options.body), { data: { order_id: 'ord_abc123' } });
+  assert.deepEqual(JSON.parse(calls[0].options.body), { data: { order_id: 'ord_1' } });
 });
 
-test('live cancel defaults the refund to null when the response omits it', async () => {
-  const fetchJson = async () => null;
-  const adapter = createDuffelAdapter({ token: 'live_tok', fetchJson });
-  const result = await adapter.cancel({ providerRef: 'ord_abc123' });
-  assert.deepEqual(result, {
-    status: 'cancelled',
-    refund: { amount: null, currency: null },
-    live: true
-  });
+test('a refund the airline would not state is unknown, not zero', async () => {
+  const adapter = createDuffelAdapter({ token: 'live_tok', fetchJson: async () => ({ data: { ...CANCELLATION, refund_amount: null, expires_at: null } }) });
+  assert.deepEqual(await adapter.quoteCancel({ providerRef: 'ord_1' }), { quoteId: 'ore_1', refund: { amount: null, currency: null }, expiresAt: null });
 });
 
-test('live cancel wraps upstream failures into a 502', async () => {
+test('a quote that fails or comes back empty is a 502 that says the booking stands', async () => {
   const raw = new Error('network down');
-  const fetchJson = async () => { throw raw; };
-  const adapter = createDuffelAdapter({ token: 'live_tok', fetchJson });
-  await assert.rejects(
-    () => adapter.cancel({ providerRef: 'ord_abc123' }),
-    (err) => {
-      assert.equal(err.statusCode, 502);
-      assert.equal(err.message, 'The booking could not be cancelled right now. Please try again.');
-      assert.equal(err.cause, raw);
-      return true;
-    }
-  );
+  for (const fetchJson of [async () => { throw raw; }, async () => null]) {
+    await assert.rejects(() => createDuffelAdapter({ token: 'live_tok', fetchJson }).quoteCancel({ providerRef: 'ord_1' }), (err) => err.statusCode === 502 && /still active/.test(err.message));
+  }
 });
 
-test('cancel rejects a missing booking reference with a 400', async () => {
+test('a cancellation counts only once Duffel has confirmed it', async () => {
+  const { calls, run } = cancelling({ confirm: confirmed });
+  assert.deepEqual(await run(), { status: 'cancelled', refund: { amount: 90.8, currency: 'GBP' } });
+  assert.deepEqual(calls, ['POST order_cancellations/ore_1/actions/confirm']);
+});
+
+test('a confirm that failed after it had worked is recognized', async () => {
+  for (const error of [failure(504), failure(422)]) {
+    const { calls, run } = cancelling({ confirm: error, lookup: confirmed });
+    assert.equal((await run()).status, 'cancelled');
+    assert.deepEqual(calls, ['POST order_cancellations/ore_1/actions/confirm', 'GET order_cancellations/ore_1']);
+  }
+});
+
+test('a refused confirm says the booking is active; anything else is unknown', async () => {
+  const outcome = (answers) => cancelling(answers).run().then(() => 'cancelled', (err) => err.refused);
+  const open = { data: CANCELLATION };
+  assert.equal(await outcome({ confirm: failure(422), lookup: open }), true);
+  assert.equal(await outcome({ confirm: failure(504), lookup: open }), false);
+  assert.equal(await outcome({ confirm: failure(429), lookup: open }), false);
+  assert.equal(await outcome({ confirm: open, lookup: open }), false);
+  assert.equal(await outcome({ confirm: failure(422), lookup: failure(500) }), false);
+  assert.equal(await outcome({ confirm: null, lookup: failure(500) }), false);
+});
+
+test('cancelling needs a booking reference, and confirming needs a quote', async () => {
   const adapter = createDuffelAdapter({ token: 'live_tok', fetchJson: async () => ({}) });
   for (const providerRef of [undefined, '', '   ', 42]) {
-    await assert.rejects(
-      () => adapter.cancel({ providerRef }),
-      (err) => {
-        assert.equal(err.statusCode, 400);
-        assert.equal(err.message, 'A booking reference is required to cancel');
-        return true;
-      }
-    );
+    for (const step of ['quoteCancel', 'confirmCancel']) {
+      await assert.rejects(() => adapter[step]({ providerRef }), (err) => err.statusCode === 400 && err.message === 'A booking reference is required to cancel');
+    }
   }
+  await assert.rejects(() => adapter.confirmCancel({ providerRef: 'ord_1' }), (err) => err.statusCode === 400);
 });

@@ -2,7 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SkyScrapperProvider } from '../src/providers/skyScrapperProvider.js';
 import { BookingComProvider } from '../src/providers/bookingComProvider.js';
+import { CarRentalProvider } from '../src/providers/carRentalProvider.js';
+import { TravelEngine } from '../src/engine/travelEngine.js';
+import { MemoryCache } from '../src/utils/cache.js';
 import { jsonResponse, stubFetch } from './helpers/fakeFetch.js';
+
+const isoIn = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
 
 // ---- Sky-Scrapper -----------------------------------------------------------
 
@@ -360,6 +365,15 @@ test('BookingComProvider returns [] when the city cannot be resolved', async () 
   assert.deepEqual(await provider.search('hotels', {}), []);
 });
 
+test('a rejection with a list of complaints is a bad request, any other a provider failure', async () => {
+  const statusFor = async (Provider, fetchImpl, type, query) => new Provider({ apiKey: 'k', fetchImpl }).search(type, query).then(() => 'none', (err) => err.statusCode ?? null);
+  for (const [message, statusCode] of [[['arrival_date is required'], 400], ['quota exceeded', null], [undefined, null]]) {
+    const rejection = { status: false, message };
+    assert.equal(await statusFor(BookingComProvider, bookingFetch({ hotels: rejection }), 'hotels', { city: 'Las Vegas' }), statusCode);
+    assert.equal(await statusFor(SkyScrapperProvider, skyFetch({ flights: rejection }), 'flights', { from: 'LAX', to: 'JFK' }), statusCode);
+  }
+});
+
 test('BookingComProvider surfaces an API rejection as an error', async () => {
   const fetchImpl = bookingFetch({ hotels: { status: false, message: 'arrival_date is required' } });
   const provider = new BookingComProvider({ apiKey: 'k', fetchImpl });
@@ -495,3 +509,49 @@ test('BookingComProvider omits stay dates from the deep link when none are known
     .search('hotels', { city: 'Las Vegas' }); // no checkin/checkout, and property has no dates
   assert.equal(offers[0].deepLink, 'https://www.booking.com/searchresults.html?ss=Edge+Inn');
 });
+
+test('a family is priced as adults, marked as an estimate, and kept in the provider link', async () => {
+  const flightFetch = skyFetch();
+  const [flight] = await new SkyScrapperProvider({ apiKey: 'k', fetchImpl: flightFetch })
+    .search('flights', { from: 'LAX', to: 'JFK', date: '2026-07-01', returnDate: '2026-07-08', adults: '2', children: '1' });
+  assert.match(flightFetch.calls.at(-1).url, /[?&]adults=3(&|$)/);
+  assert.equal(flight.price.estimated, true);
+  assert.equal(flight.deepLink, 'https://www.skyscanner.net/transport/flights/lax/jfk/260701/260708/?adultsv2=3');
+
+  const hotelFetch = bookingFetch();
+  const [hotel] = await new BookingComProvider({ apiKey: 'k', fetchImpl: hotelFetch })
+    .search('hotels', { city: 'Las Vegas', checkin: '2026-07-01', checkout: '2026-07-05', adults: '2', children: '1', rooms: '2' });
+  assert.match(hotelFetch.calls.at(-1).url, /[?&]adults=3(&|$)/);
+  assert.equal(hotel.price.estimated, true);
+  assert.match(hotel.deepLink, /group_adults=2&group_children=1&no_rooms=2$/);
+});
+
+// The lookup comes before the search. Read as an empty list, its rejection would
+// tell everybody for five minutes that nobody sells this trip.
+for (const [Provider, type, query] of [
+  [BookingComProvider, 'hotels', { city: 'Las Vegas', checkin: isoIn(30), checkout: isoIn(33) }],
+  [SkyScrapperProvider, 'flights', { from: 'LAX', to: 'JFK', date: isoIn(30) }],
+  [CarRentalProvider, 'cars', { city: 'Las Vegas', date: isoIn(30) }]
+]) {
+  test(`${Provider.name} reports a rejected lookup as a failure that is soon asked again`, async () => {
+    let clock = 0;
+    const fetchImpl = stubFetch(jsonResponse({ status: false, message: 'Something went wrong' }));
+    const provider = new Provider({ apiKey: 'k', fetchImpl });
+    const engine = new TravelEngine({ providers: [provider], cache: new MemoryCache({ ttlMs: 300000, now: () => clock }) });
+
+    const result = await engine.search(type, query);
+    assert.equal(result.providers[0].status, 'error');
+    assert.match(result.message, /temporarily unavailable/);
+    assert.equal(engine.readiness().providers[0].circuit.failures, 1);
+
+    const { length: asked } = fetchImpl.calls;
+    clock = 5001;
+    await engine.search(type, query);
+    assert.ok(fetchImpl.calls.length > asked);
+    assert.equal(engine.readiness().providers[0].circuit.failures, 2);
+
+    // Complaints about the parameters say nothing about the provider's health.
+    const refused = new Provider({ apiKey: 'k', fetchImpl: stubFetch(jsonResponse({ status: false, message: ['query is invalid'] })) });
+    await assert.rejects(refused.search(type, query), (err) => err.statusCode === 400 && /query is invalid/.test(err.message));
+  });
+}

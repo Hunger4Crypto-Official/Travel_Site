@@ -59,7 +59,7 @@ test('viewing loyalty requires a signed-in member', async () => {
   });
 });
 
-test('booking earns points, which appear in the balance and can be redeemed', async () => {
+test('booking earns points, which appear in the balance and cannot be redeemed yet', async () => {
   await withServer(makeStack(), async (base) => {
     const cookie = `tc_session=${await signIn(base)}`;
 
@@ -71,13 +71,10 @@ test('booking earns points, which appear in the balance and can be redeemed', as
     assert.equal(balance.data.transactions.length, 1);
 
     const redeemed = await fetch(`${base}/v1/loyalty/redeem`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ points: 100 }) });
-    const redeemedBody = await redeemed.json();
-    assert.equal(redeemed.status, 200);
-    assert.equal(redeemedBody.data.balance, 200);
-    assert.equal(redeemedBody.data.creditUsd, 1);
-
-    const tooMuch = await fetch(`${base}/v1/loyalty/redeem`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ points: 99999 }) });
-    assert.equal(tooMuch.status, 400);
+    assert.equal(redeemed.status, 503);
+    assert.match((await redeemed.json()).error.message, /cannot be redeemed yet/);
+    const after = await (await fetch(`${base}/v1/loyalty`, { headers: { cookie } })).json();
+    assert.equal(after.data.balance, 300, 'a refused redemption costs nothing');
   });
 });
 

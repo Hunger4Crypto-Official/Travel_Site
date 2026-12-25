@@ -3,10 +3,11 @@
 //   API:      Open-Meteo (geocoding + daily forecast)
 //   Base URLs: https://geocoding-api.open-meteo.com/v1/search
 //              https://api.open-meteo.com/v1/forecast
-//   Access:   FREE and KEYLESS (no registration, no API key, no auth header).
+//   Access:   keyless for NON-COMMERCIAL use. A commercial site needs a paid key,
+//             which works on the customer- hosts, or its own Open-Meteo server.
+//             config/env.js keeps this source off in production without one.
 //
-// Open-Meteo (https://open-meteo.com) is a well-known, honestly free and
-// keyless weather API. It complements the existing keyless enrichers (the
+// Open-Meteo (https://open-meteo.com) complements the existing keyless enrichers (the
 // Frankfurter currency converter in src/utils/currency.js and the Nager.Date
 // holidays enricher in src/enrichment/publicHolidays.js) without duplicating
 // either of them.
@@ -21,14 +22,25 @@
 //     null (a disabled marker). Callers treat null as "no enrichment available"
 //     and carry on without inventing data.
 //   - Bad input throws an Error with `.statusCode = 400`.
+//   - Results are cached, including "nothing found", and callers that ask for the
+//     same thing at once share one upstream call. Failures are not cached.
 //   - Any upstream failure or malformed response is wrapped into an Error with
 //     `.statusCode = 502` and a safe, generic message. Upstream error detail is
 //     kept only on `.cause` and never placed in the client-facing message.
 
+import { MemoryCache } from '../utils/cache.js';
+
 const GEOCODE_BASE_URL = 'https://geocoding-api.open-meteo.com/v1/search';
 const FORECAST_BASE_URL = 'https://api.open-meteo.com/v1/forecast';
+const PAID_GEOCODE_BASE_URL = 'https://customer-geocoding-api.open-meteo.com/v1/search';
+const PAID_FORECAST_BASE_URL = 'https://customer-api.open-meteo.com/v1/forecast';
 const SOURCE_LABEL = 'Open-Meteo (enrichment only)';
+const CACHE_MAX_ENTRIES = 1000;
+const GEOCODE_TTL_MS = 7 * 86400000; // cities do not move
+const FORECAST_TTL_MS = 3600000; // the source updates about hourly
 const MAX_CITY_LENGTH = 120;
+// Enough to tell the towns that share a name apart.
+const MAX_MATCHES = 8;
 const MIN_FORECAST_DAYS = 1;
 const MAX_FORECAST_DAYS = 10;
 const DAILY_FIELDS = 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max';
@@ -139,24 +151,38 @@ export function createWeather({
   fetchJson = null,
   enabled = false,
   timeoutMs = 5000,
-  now = () => Date.now()
+  now = () => Date.now(),
+  cache = new MemoryCache({ maxEntries: CACHE_MAX_ENTRIES, now }),
+  apiKey = null,
+  geocodingUrl = null,
+  forecastUrl = null
 } = {}) {
+  const geocodeBase = geocodingUrl || (apiKey ? PAID_GEOCODE_BASE_URL : GEOCODE_BASE_URL);
+  const forecastBase = forecastUrl || (apiKey ? PAID_FORECAST_BASE_URL : FORECAST_BASE_URL);
+  const keyParam = apiKey ? `&apikey=${encodeURIComponent(apiKey)}` : '';
   const client = typeof fetchJson === 'function' ? fetchJson : null;
   const active = enabled === true && client !== null;
 
-  // Resolve a city name to coordinates via the Open-Meteo geocoder.
+  // Resolve a city name to coordinates via the Open-Meteo geocoder. Many places
+  // share a name: `others` lists the rest, and passing the id of one as `place`
+  // picks it instead of the best known, which `bestMatch` tells apart.
   // Returns null when the enricher is disabled OR when the destination is
   // simply unknown (an unknown destination is not an error). Throws a
   // 400-style Error on bad input and a 502-style Error on upstream problems.
-  async function geocode(city) {
+  async function geocode(city, { place = null } = {}) {
     if (!active) return null;
 
     const query = normalizeCity(city);
+    const matches = await cache.remember(`geocode:${query.toLowerCase()}`, () => fetchGeocode(query), GEOCODE_TTL_MS);
+    const chosen = place === null ? matches[0] : matches.find((match) => match.id === place);
+    return chosen ? { ...chosen, bestMatch: chosen === matches[0], others: matches.filter((match) => match !== chosen) } : null;
+  }
 
+  async function fetchGeocode(query) {
     let payload;
     try {
       payload = await client(
-        `${GEOCODE_BASE_URL}?name=${encodeURIComponent(query)}&count=1&language=en&format=json`,
+        `${geocodeBase}?name=${encodeURIComponent(query)}&count=${MAX_MATCHES}&language=en&format=json${keyParam}`,
         { timeoutMs, headers: { accept: 'application/json' } }
       );
     } catch (err) {
@@ -168,19 +194,23 @@ export function createWeather({
     }
 
     const results = payload.results;
-    if (!Array.isArray(results) || results.length === 0) {
-      return null;
-    }
+    if (!Array.isArray(results) || results.length === 0) return [];
+    const matches = results.map((match) => normalizeMatch(match, query)).filter(Boolean);
+    if (matches.length === 0) throw badGateway('Destination lookup response was malformed.');
+    // Two entries that read the same would leave the traveler nothing to choose by.
+    const label = ({ name, region, country }) => [name, region, country].join('|');
+    return matches.filter((match, index) => matches.findIndex((other) => label(other) === label(match)) === index);
+  }
 
-    const match = results[0];
-    const latitude = Number(match.latitude);
-    const longitude = Number(match.longitude);
-    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-      throw badGateway('Destination lookup response was malformed.');
-    }
+  function normalizeMatch(match, query) {
+    const latitude = Number(match?.latitude);
+    const longitude = Number(match?.longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
 
     return {
+      id: Number.isInteger(match.id) ? String(match.id) : null,
       name: typeof match.name === 'string' ? match.name : query,
+      region: typeof match.admin1 === 'string' ? match.admin1 : null,
       country: typeof match.country === 'string' ? match.country : null,
       countryCode:
         typeof match.country_code === 'string' && match.country_code.length === 2
@@ -201,11 +231,14 @@ export function createWeather({
     const lat = normalizeLatitude(latitude);
     const lon = normalizeLongitude(longitude);
     const forecastDays = normalizeDays(days);
+    return cache.remember(`forecast:${lat},${lon},${forecastDays}`, () => fetchForecast(lat, lon, forecastDays), FORECAST_TTL_MS);
+  }
 
+  async function fetchForecast(lat, lon, forecastDays) {
     let payload;
     try {
       payload = await client(
-        `${FORECAST_BASE_URL}?latitude=${lat}&longitude=${lon}&daily=${DAILY_FIELDS}&timezone=auto&forecast_days=${forecastDays}`,
+        `${forecastBase}?latitude=${lat}&longitude=${lon}&daily=${DAILY_FIELDS}&timezone=auto&forecast_days=${forecastDays}${keyParam}`,
         { timeoutMs, headers: { accept: 'application/json' } }
       );
     } catch (err) {

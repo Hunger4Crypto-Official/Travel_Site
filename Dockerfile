@@ -1,6 +1,9 @@
 # THE Travel Club - production image
-# Zero runtime dependencies, so this is a single-stage, minimal build.
-FROM node:22-alpine
+# No build step and one pure-JavaScript dependency, so a single stage is enough.
+#
+# The digest fixes exactly what is built, so it also has to be moved by hand to
+# pick up security fixes: see "Updating the base image" in docs/deployment.md.
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 
 # Fail fast and predictably in production.
 ENV NODE_ENV=production
@@ -8,20 +11,19 @@ ENV PORT=3000
 
 WORKDIR /app
 
-# Install dependencies first for better layer caching. There are no runtime
-# dependencies today, so this is guarded to succeed with or without a lockfile
-# and with or without a package.json requiring installs.
-COPY package.json ./
-COPY package-lock.json* ./
-RUN npm ci --omit=dev || npm install --omit=dev || true
+# Install dependencies first for better layer caching. A failed install must fail
+# the build: without the Postgres driver the image cannot reach its database.
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
 
 # Copy the rest of the application source.
 COPY . .
 
 # Drop privileges: the base image ships a non-root "node" user.
 # Ensure the app directory is owned by that user so runtime file writes
-# (optional JSONL stores under ./data) do not fail on permissions.
-RUN chown -R node:node /app
+# (optional JSONL stores under ./data) do not fail on permissions. A new volume
+# mounted at ./data starts as a copy of this directory, ownership included.
+RUN mkdir -p data && chown -R node:node /app
 USER node
 
 EXPOSE 3000

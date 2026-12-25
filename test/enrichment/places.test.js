@@ -403,3 +403,10 @@ test('wraps a response without an elements array into a 502', async () => {
     return true;
   });
 });
+
+test('a website that is not a plain web address is dropped', async () => {
+  const element = (id, website) => ({ type: 'node', id, lat: 1, lon: 1, tags: { name: `Place ${id}`, website } });
+  const fetchJson = async () => ({ elements: [element(1, 'javascript:alert(1)'), element(2, 'example.test'), element(3, 'http://example.test')] });
+  const { places } = await createPlaces({ fetchJson, enabled: true }).nearby(1, 1);
+  assert.deepEqual(places.map((place) => place.website), [null, null, 'http://example.test']);
+});

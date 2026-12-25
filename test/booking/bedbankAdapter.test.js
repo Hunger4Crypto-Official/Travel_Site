@@ -84,14 +84,12 @@ test('sandbox book is deterministic and stable', async () => {
 
 // --- sandbox cancel ---------------------------------------------------------
 
-test('sandbox cancel returns null refund and makes no call', async () => {
+test('sandbox cancellation is simulated in both steps and makes no call', async () => {
   const adapter = createBedbankAdapter();
-  const result = await adapter.cancel({ providerRef: 'hotelbeds_sandbox_HB-123' });
-  assert.deepEqual(result, {
-    status: 'cancelled',
-    refund: { amount: null, currency: null },
-    live: false
-  });
+  const none = { amount: null, currency: null };
+  assert.deepEqual(await adapter.quoteCancel({ providerRef: 'hotelbeds_sandbox_HB-123' }), { quoteId: null, refund: none, expiresAt: null });
+  assert.deepEqual(await adapter.confirmCancel({ providerRef: 'hotelbeds_sandbox_HB-123' }), { status: 'cancelled', refund: none });
+  await assert.rejects(() => adapter.confirmCancel({ providerRef: 'BK-1' }), (err) => err.refused && /still active/.test(err.message));
 });
 
 // --- book validation errors -------------------------------------------------
@@ -197,24 +195,17 @@ test('live book posts signed request and reads booking reference/price', async (
   assert.equal(body.clientReference, 'THE-TRAVEL-CLUB');
 });
 
-test('live book falls back to offer id rateKey and offer price when response is sparse', async () => {
-  // response with an empty object -> no booking, no totalNet, no reference
-  const fetchJson = makeFetch({});
-  const offerNoRate = { id: 'HB-999', price: { total: 111, currency: 'GBP' } };
-  const adapter = createBedbankAdapter({
-    apiKey: 'k', secret: 's', env: 'production', fetchJson, now: FIXED_NOW
-  });
+test('live book without a reference in the answer is an error, not a confirmed booking', async () => {
+  const adapter = createBedbankAdapter({ apiKey: 'k', secret: 's', env: 'production', fetchJson: makeFetch({}), now: FIXED_NOW });
+  await assert.rejects(() => adapter.book({ offer: OFFER, passengers: [LEAD], contact: CONTACT }), (err) => err.statusCode === 502);
+});
 
-  const result = await adapter.book({ offer: offerNoRate, passengers: [LEAD], contact: CONTACT });
-
-  assert.equal(result.providerRef, undefined);
-  assert.deepEqual(result.bookedPrice, { total: 111, currency: 'GBP' });
-  assert.equal(result.live, true);
-
-  const { url, options } = fetchJson.calls[0];
-  assert.equal(url, 'https://api.hotelbeds.com/hotel-api/1.0/bookings'); // production base
-  const body = JSON.parse(options.body);
-  assert.equal(body.rooms[0].rateKey, 'HB-999'); // fell back to offer.id
+test('live book uses the offer price when the answer has none, and the production host', async () => {
+  const fetchJson = makeFetch({ booking: { reference: 'BK-0' } });
+  const adapter = createBedbankAdapter({ apiKey: 'k', secret: 's', env: 'production', fetchJson, now: FIXED_NOW });
+  const result = await adapter.book({ offer: OFFER, passengers: [LEAD], contact: CONTACT });
+  assert.deepEqual(result.bookedPrice, { total: 250, currency: 'EUR' });
+  assert.equal(fetchJson.calls[0].url, 'https://api.hotelbeds.com/hotel-api/1.0/bookings');
 });
 
 test('live book uses response currency fallback when totalNet lacks currency', async () => {
@@ -224,13 +215,14 @@ test('live book uses response currency fallback when totalNet lacks currency', a
   assert.deepEqual(result.bookedPrice, { total: 300, currency: 'EUR' }); // currency from offer
 });
 
-test('live book uses offer.id rateKey when details present but rateKey missing', async () => {
-  const fetchJson = makeFetch({ booking: { reference: 'BK-2', totalNet: 10, currency: 'EUR' } });
-  const offer = { id: 'HB-ABC', price: { total: 10, currency: 'EUR' }, details: {} };
+test('an offer without a rate key is refused before anything is sent', async () => {
+  const fetchJson = makeFetch({ booking: { reference: 'BK-2' } });
   const adapter = createBedbankAdapter({ apiKey: 'k', secret: 's', fetchJson, now: FIXED_NOW });
-  await adapter.book({ offer, passengers: [LEAD], contact: CONTACT });
-  const body = JSON.parse(fetchJson.calls[0].options.body);
-  assert.equal(body.rooms[0].rateKey, 'HB-ABC');
+  for (const details of [undefined, {}, { rateKey: null }, { rateKey: '' }]) {
+    assert.equal(adapter.canBook({ ...OFFER, details }), false);
+    await assert.rejects(() => adapter.book({ offer: { ...OFFER, details }, passengers: [LEAD], contact: CONTACT }), (err) => err.statusCode === 400);
+  }
+  assert.equal(fetchJson.calls.length, 0);
 });
 
 test('live book uses default now clock when none injected', async () => {
@@ -261,74 +253,53 @@ test('live book wraps fetchJson failure as 502', async () => {
 
 // --- live cancel ------------------------------------------------------------
 
-test('live cancel deletes signed request and reads refund', async () => {
-  const fetchJson = makeFetch({ booking: { totalNet: 240.5, currency: 'USD' } });
-  const adapter = createBedbankAdapter({ apiKey: 'k', secret: 's', fetchJson, now: FIXED_NOW });
+const BOOKED = { providerRef: 'BK/987', bookedPrice: { total: 250, currency: 'EUR' } };
+const connected = (fetchJson) => createBedbankAdapter({ apiKey: 'k', secret: 's', fetchJson, now: FIXED_NOW });
 
-  const result = await adapter.cancel({ providerRef: 'BK-987' });
-
-  assert.deepEqual(result, {
-    status: 'cancelled',
-    refund: { amount: 240.5, currency: 'USD' },
-    live: true
-  });
-
+test('quoting a cancellation is a simulation that gives the price less the fee', async () => {
+  const fetchJson = makeFetch({ booking: { status: 'CONFIRMED', currency: 'EUR', hotel: { cancellationAmount: 107.5 } } });
+  assert.deepEqual(await connected(fetchJson).quoteCancel(BOOKED), { quoteId: null, refund: { amount: 142.5, currency: 'EUR' }, expiresAt: null });
   const { url, options } = fetchJson.calls[0];
-  assert.equal(url, 'https://api.test.hotelbeds.com/hotel-api/1.0/bookings/BK-987');
+  assert.equal(url, 'https://api.test.hotelbeds.com/hotel-api/1.0/bookings/BK%2F987?cancellationFlag=SIMULATION');
   assert.equal(options.method, 'DELETE');
   assert.equal(options.headers['Api-key'], 'k');
-  assert.ok(options.headers['X-Signature'].length > 0);
+  assert.equal(options.headers['X-Signature'], expectedSignature('k', 's', FIXED_NOW));
 });
 
-test('live cancel with no refund data returns null refund', async () => {
-  const fetchJson = makeFetch({ booking: { reference: 'BK-987' } }); // no totalNet
-  const adapter = createBedbankAdapter({ apiKey: 'k', secret: 's', fetchJson, now: FIXED_NOW });
-  const result = await adapter.cancel({ providerRef: 'BK-987' });
-  assert.deepEqual(result.refund, { amount: null, currency: null });
+test('the refund is unknown rather than guessed when the fee is missing or not comparable', async () => {
+  const refund = async (booking, over = {}) => (await connected(makeFetch({ booking })).quoteCancel({ ...BOOKED, ...over })).refund.amount;
+  assert.equal(await refund(undefined), null);
+  assert.equal(await refund({ totalNet: 0 }), null);
+  assert.equal(await refund({ currency: 'USD', hotel: { cancellationAmount: 1 } }), null);
+  assert.equal(await refund({ hotel: { cancellationAmount: 1 } }, { bookedPrice: null }), null);
+  assert.equal(await refund({ hotel: { cancellationAmount: 999 } }), 0);
 });
 
-test('live cancel with totalNet but no currency yields null currency', async () => {
-  const fetchJson = makeFetch({}); // no booking at all -> {} fallback
-  const adapter = createBedbankAdapter({ apiKey: 'k', secret: 's', fetchJson, now: FIXED_NOW });
-  const result = await adapter.cancel({ providerRef: 'BK-987' });
-  assert.deepEqual(result.refund, { amount: null, currency: null });
-});
-
-test('live cancel currency fallback to null when totalNet present without currency', async () => {
-  const fetchJson = makeFetch({ booking: { totalNet: 99 } });
-  const adapter = createBedbankAdapter({ apiKey: 'k', secret: 's', fetchJson, now: FIXED_NOW });
-  const result = await adapter.cancel({ providerRef: 'BK-987' });
-  assert.deepEqual(result.refund, { amount: 99, currency: null });
-});
-
-test('live cancel wraps fetchJson failure as 502', async () => {
+test('a failed quote is a 502 that says the booking stands', async () => {
   const cause = new Error('gateway down');
-  const fetchJson = makeRejectingFetch(cause);
-  const adapter = createBedbankAdapter({ apiKey: 'k', secret: 's', fetchJson, now: FIXED_NOW });
+  await assert.rejects(() => connected(makeRejectingFetch(cause)).quoteCancel(BOOKED), (err) => err.statusCode === 502 && err.cause === cause && /still active/.test(err.message));
+});
 
-  await assert.rejects(
-    () => adapter.cancel({ providerRef: 'BK-987' }),
-    (err) => {
-      assert.equal(err.statusCode, 502);
-      assert.equal(err.message, 'The booking could not be cancelled right now. Please try again.');
-      assert.equal(err.cause, cause);
-      return true;
-    }
-  );
+test('a cancellation counts only when Hotelbeds reports the booking cancelled', async () => {
+  const cancelled = { booking: { status: 'CANCELLED', currency: 'EUR', hotel: { cancellationAmount: 50 } } };
+  const fetchJson = makeFetch(cancelled);
+  assert.deepEqual(await connected(fetchJson).confirmCancel(BOOKED), { status: 'cancelled', refund: { amount: 200, currency: 'EUR' } });
+  assert.match(fetchJson.calls[0].url, /BK%2F987\?cancellationFlag=CANCELLATION$/);
+
+  await assert.rejects(() => connected(makeFetch({ booking: { status: 'CONFIRMED' } })).confirmCancel(BOOKED), (err) => err.statusCode === 502 && err.refused === false);
+
+  // The first answer was lost, but looking the booking up shows it is cancelled.
+  const lost = async (url, { method = 'GET' }) => { if (method === 'DELETE') throw new Error('socket hang up'); return cancelled; };
+  assert.equal((await connected(lost).confirmCancel(BOOKED)).refund.amount, 200);
 });
 
 // --- cancel validation ------------------------------------------------------
 
 test('cancel rejects missing booking reference with 400', async () => {
   const adapter = createBedbankAdapter();
-  for (const providerRef of [undefined, '', '   ', 123]) {
-    const call = providerRef === undefined
-      ? () => adapter.cancel()
-      : () => adapter.cancel({ providerRef });
-    await assert.rejects(call, (err) => {
-      assert.equal(err.statusCode, 400);
-      assert.equal(err.message, 'A booking reference is required to cancel');
-      return true;
-    });
+  for (const args of [undefined, {}, { providerRef: '' }, { providerRef: '   ' }, { providerRef: 123 }]) {
+    for (const step of ['quoteCancel', 'confirmCancel']) {
+      await assert.rejects(() => adapter[step](args), (err) => err.statusCode === 400 && err.message === 'A booking reference is required to cancel');
+    }
   }
 });

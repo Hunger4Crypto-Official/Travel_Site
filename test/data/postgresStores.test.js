@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { SCHEMA_SQL, createPostgresStores } from '../../src/data/postgresStores.js';
+import { createPostgresStores } from '../../src/data/postgresStores.js';
+import { MIGRATIONS } from '../../src/data/migrations.js';
 
 // A fake single-connection query client. It records every (sql, params) call and
 // returns canned `{ rows }` responses. Responses are supplied either as a queue
@@ -50,21 +51,37 @@ const ACCOUNT_ROW = {
   updated_at: 1000
 };
 
-test('SCHEMA_SQL declares the three tables and their indexes', () => {
-  assert.match(SCHEMA_SQL, /CREATE TABLE IF NOT EXISTS accounts/);
-  assert.match(SCHEMA_SQL, /CREATE TABLE IF NOT EXISTS orders/);
-  assert.match(SCHEMA_SQL, /CREATE TABLE IF NOT EXISTS loyalty_ledger/);
-  assert.match(SCHEMA_SQL, /CREATE UNIQUE INDEX IF NOT EXISTS accounts_email_key/);
-  assert.match(SCHEMA_SQL, /CREATE INDEX IF NOT EXISTS orders_owner_idx/);
-  assert.match(SCHEMA_SQL, /CREATE INDEX IF NOT EXISTS loyalty_ledger_owner_idx/);
-  assert.doesNotMatch(SCHEMA_SQL, /—/); // no em dashes
+test('the first migration declares the three tables and their indexes', () => {
+  const schema = MIGRATIONS[0].sql;
+  assert.match(schema, /CREATE TABLE IF NOT EXISTS accounts/);
+  assert.match(schema, /CREATE TABLE IF NOT EXISTS orders/);
+  assert.match(schema, /CREATE TABLE IF NOT EXISTS loyalty_ledger/);
+  assert.match(schema, /CREATE UNIQUE INDEX IF NOT EXISTS accounts_email_key/);
+  assert.match(schema, /CREATE INDEX IF NOT EXISTS orders_owner_idx/);
+  assert.match(schema, /CREATE INDEX IF NOT EXISTS loyalty_ledger_owner_idx/);
 });
 
-test('migrate runs SCHEMA_SQL', async () => {
-  const { query, stores } = makeStores(() => ({ rows: [] }));
-  await stores.migrate();
-  assert.equal(query.calls.length, 1);
-  assert.equal(query.sqlAt(0), SCHEMA_SQL);
+test('migrate applies only what schema_migrations has not recorded, in one locked transaction', async () => {
+  const { query, stores } = makeStores((sql) => (/SELECT id FROM schema_migrations/.test(sql) ? { rows: [{ id: MIGRATIONS[0].id }] } : { rows: [] }));
+  assert.deepEqual(await stores.migrate(), MIGRATIONS.slice(1).map((m) => m.id));
+  const statements = query.calls.map((call) => call.sql);
+  assert.equal(statements[0], 'BEGIN');
+  assert.match(statements[2], /pg_advisory_xact_lock/);
+  assert.ok(!statements.includes(MIGRATIONS[0].sql));
+  assert.ok(statements.includes(MIGRATIONS[1].sql));
+  assert.equal(statements.at(-1), 'COMMIT');
+});
+
+test('a connection that cannot roll back is discarded instead of returned to the pool', async () => {
+  const released = [];
+  const lost = new Error('connection terminated');
+  const connect = async () => ({
+    query: async (sql) => { if (sql === 'ROLLBACK') throw lost; return { rows: [] }; },
+    release: (err) => released.push(err)
+  });
+  const stores = createPostgresStores({ query: async () => ({ rows: [] }), connect });
+  await assert.rejects(() => stores.transaction(async () => { throw new Error('work failed'); }), /work failed/);
+  assert.deepEqual(released, [lost]);
 });
 
 test('accounts.create issues an INSERT and maps the row', async () => {
@@ -218,7 +235,7 @@ test('accounts.update returns null when no row matched', async () => {
 });
 
 test('accounts.count returns the integer count', async () => {
-  const { query, stores } = makeStores((sql) => {
+  const { stores } = makeStores((sql) => {
     assert.match(sql, /SELECT COUNT\(\*\)::int AS count FROM accounts/);
     return { rows: [{ count: 7 }] };
   });

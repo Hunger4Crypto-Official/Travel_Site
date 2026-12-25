@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer, request as httpRequest } from 'node:http';
 import { once } from 'node:events';
 import { brand } from '../src/config/brand.js';
+import { KeyedRateLimiter } from '../src/utils/rateLimit.js';
 import { handleRequest, clientIp, wantsHtml, originAllowed } from '../src/routes/router.js';
 
 const logger = { info() {}, warn() {}, error() {}, debug() {} };
@@ -222,18 +223,51 @@ test('/v1/flights/calendar proxies flexibleSearch with the flex parameter', asyn
   });
 });
 
+// Alerts need an owner, so these tests call with an API key.
+const keyConfig = { allowedOrigins: ['*'], requireApiKey: true, apiKeys: ['client-key'] };
+const apiKey = { 'x-api-key': 'client-key' };
+
+test('signed-out callers cannot list, create, or delete alerts', async () => {
+  const touched = [];
+  const engine = fakeEngine({ createAlert: () => touched.push('create'), listAlerts: () => touched.push('list'), deleteAlert: () => touched.push('delete') });
+  await withServer(openConfig, engine, async (base) => {
+    assert.equal((await fetch(`${base}/v1/alerts`)).status, 401);
+    assert.equal((await fetch(`${base}/v1/alerts`, { method: 'POST', body: '{"type":"flights"}' })).status, 401);
+    assert.equal((await fetch(`${base}/v1/alerts?id=a1`, { method: 'DELETE' })).status, 401);
+  });
+  assert.deepEqual(touched, []);
+});
+
+test('alert requests are rate-limited per caller', async () => {
+  const writeLimiter = new KeyedRateLimiter({ capacity: 1, refillPerMinute: 1 });
+  const server = createServer((req, res) => handleRequest(req, res, { engine: fakeEngine(), brand, logger, config: keyConfig, writeLimiter }));
+  server.listen(0);
+  await once(server, 'listening');
+  const url = `http://127.0.0.1:${server.address().port}/v1/alerts`;
+  try {
+    assert.equal((await fetch(url, { headers: apiKey })).status, 200);
+    const second = await fetch(url, { headers: apiKey });
+    assert.equal(second.status, 429);
+    assert.ok(second.headers.get('retry-after'));
+  } finally {
+    server.close();
+    await once(server, 'close');
+  }
+});
+
 test('POST /v1/alerts parses the JSON body and creates an alert (201)', async () => {
   const seen = [];
   const engine = fakeEngine({ createAlert: (type, body, ctx) => { seen.push([type, body.threshold, ctx.principal]); return { id: 'a1', type, threshold: body.threshold }; } });
-  await withServer(openConfig, engine, async (base) => {
+  await withServer(keyConfig, engine, async (base) => {
     const res = await fetch(`${base}/v1/alerts`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
+      method: 'POST', headers: { 'content-type': 'application/json', ...apiKey },
       body: JSON.stringify({ type: 'flights', from: 'LAX', to: 'JFK', date: '2027-05-01', threshold: 250 })
     });
     const body = await res.json();
     assert.equal(res.status, 201);
     assert.equal(body.data.id, 'a1');
-    assert.deepEqual(seen[0], ['flights', 250, 'anonymous']);
+    assert.deepEqual(seen[0].slice(0, 2), ['flights', 250]);
+    assert.match(seen[0][2], /^api-key:/);
   });
 });
 
@@ -243,11 +277,11 @@ test('GET /v1/alerts lists and DELETE /v1/alerts?id= removes', async () => {
     listAlerts: () => ({ alerts: [{ id: 'a1' }], count: 1 }),
     deleteAlert: (id) => { removed.push(id); return { deleted: true, id }; }
   });
-  await withServer(openConfig, engine, async (base) => {
-    const list = await (await fetch(`${base}/v1/alerts`)).json();
+  await withServer(keyConfig, engine, async (base) => {
+    const list = await (await fetch(`${base}/v1/alerts`, { headers: apiKey })).json();
     assert.equal(list.data.count, 1);
 
-    const del = await fetch(`${base}/v1/alerts?id=a1`, { method: 'DELETE' });
+    const del = await fetch(`${base}/v1/alerts?id=a1`, { method: 'DELETE', headers: apiKey });
     assert.equal(del.status, 200);
     assert.equal((await del.json()).data.deleted, true);
     assert.deepEqual(removed, ['a1']);
@@ -255,8 +289,8 @@ test('GET /v1/alerts lists and DELETE /v1/alerts?id= removes', async () => {
 });
 
 test('POST /v1/alerts rejects a malformed JSON body with 400', async () => {
-  await withServer(openConfig, fakeEngine(), async (base) => {
-    const res = await fetch(`${base}/v1/alerts`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'not json' });
+  await withServer(keyConfig, fakeEngine(), async (base) => {
+    const res = await fetch(`${base}/v1/alerts`, { method: 'POST', headers: { 'content-type': 'application/json', ...apiKey }, body: 'not json' });
     assert.equal(res.status, 400);
     assert.match((await res.json()).error.message, /valid JSON/);
   });
@@ -313,6 +347,26 @@ test('clientIp trusts the Nth-from-last forwarded hop when proxies are configure
   assert.equal(clientIp({ headers: {}, socket: { remoteAddress: '10.0.0.1' } }, 1), '10.0.0.1');
 });
 
+test('clientIp counts an IPv6 network as one client, and a mapped IPv4 address as itself', () => {
+  const direct = (remoteAddress) => clientIp({ headers: {}, socket: { remoteAddress } });
+  const viaProxy = (address) => clientIp({ headers: { 'x-forwarded-for': `198.51.100.1, ${address}` }, socket: { remoteAddress: '10.0.0.1' } }, 1);
+  for (const key of [direct, viaProxy]) {
+    // Everything a single connection can pick from.
+    for (const same of ['2001:db8::1', '2001:db8::2', '2001:DB8:0:0:ffff::', '2001:0db8:0000:0000:1:2:3:4', '2001:db8::1%eth0', '2001:db8::1.2.3.4', '[2001:db8::9]:5123']) {
+      assert.equal(key(same), '2001:db8:0:0::/64', same);
+    }
+    // Another network is another client.
+    assert.equal(key('2001:db8:0:1::1'), '2001:db8:0:1::/64');
+    assert.equal(key('::1'), '0:0:0:0::/64');
+    for (const mapped of ['1.2.3.4', '::ffff:1.2.3.4', '::FFFF:102:304', '0:0:0:0:0:ffff:1.2.3.4', '[::ffff:1.2.3.4]:80', '1.2.3.4:5123']) {
+      assert.equal(key(mapped), '1.2.3.4', mapped);
+    }
+    // IPv4 neighbors stay apart, and what is no address is left alone.
+    assert.notEqual(key('::ffff:1.2.3.5'), key('1.2.3.4'));
+    assert.equal(key('unknown'), 'unknown');
+  }
+});
+
 test('wantsHtml detects browsers and tolerates a missing Accept header', () => {
   assert.equal(wantsHtml({ headers: { accept: 'text/html,*/*' } }), true);
   assert.equal(wantsHtml({ headers: { accept: 'application/json' } }), false);
@@ -341,6 +395,28 @@ test('an X-Forwarded-For header is ignored without a trusted proxy', async () =>
     // socket address is used as the rate-limit key.
     assert.match(seen[0], /127\.0\.0\.1|::1|::ffff:127\.0\.0\.1/);
   });
+});
+
+test('a search says whose part of the daily provider limits it uses', async () => {
+  const seen = [];
+  const record = async (...args) => { seen.push(args[2]); return { offers: [], calendar: [] }; };
+  const engine = fakeEngine({ search: record, flexibleSearch: record });
+  const accountService = { identify: async (token) => (token ? { user: { id: 'u1', tier: 'free' } } : null) };
+  const server = createServer((req, res) => handleRequest(req, res, { engine, brand, logger, accountService, config: { ...keyConfig, requireApiKey: req.url.includes('BOS'), trustProxyHops: 1 } }));
+  server.listen(0); await once(server, 'listening');
+  try {
+    const get = async (path, headers) => assert.equal((await fetch(`http://127.0.0.1:${server.address().port}${path}`, { headers: { 'x-forwarded-for': '2001:db8::7', ...headers } })).status, 200);
+    const network = '2001:db8:0:0::/64';
+    await get('/v1/flights/search?from=LAX&to=JFK');
+    await get('/v1/flights/calendar?from=LAX&to=JFK', { cookie: 'tc_session=x' });
+    await get('/v1/flights/search?from=LAX&to=BOS', { 'x-api-key': 'client-key' });
+    assert.deepEqual(seen.slice(0, 2), [
+      { clientKey: network, address: network, visitor: true },
+      { clientKey: 'user:u1', address: network, visitor: false }
+    ]);
+    assert.match(seen[2].clientKey, /^api-key:/);
+    assert.deepEqual([seen[2].address, seen[2].visitor], [null, false]);
+  } finally { server.close(); await once(server, 'close'); }
 });
 
 test('the root index advertises always-valid future example dates', async () => {
@@ -485,7 +561,7 @@ test('originAllowed permits same-origin, allow-listed, and header-less requests'
   assert.equal(originAllowed(mk('https://x'), {}), false); // no allowedOrigins, not same-origin
 });
 
-test('a cross-origin mutating request carrying a session cookie is blocked (CSRF guard)', async () => {
+test('a cross-origin mutating request is blocked, with or without a session cookie (CSRF guard)', async () => {
   const cfg = { allowedOrigins: ['https://good.example'], requireApiKey: false, apiKeys: [] };
   await withServer(cfg, fakeEngine(), async (base) => {
     const u = new URL(base);
@@ -497,8 +573,12 @@ test('a cross-origin mutating request carrying a session cookie is blocked (CSRF
     assert.equal(await post({ cookie: 'tc_session=x', origin: 'https://evil.example' }), 403);
     // Session cookie + allow-listed origin -> passes the CSRF guard.
     assert.notEqual(await post({ cookie: 'tc_session=x', origin: 'https://good.example' }), 403);
-    // No session cookie -> guard does not apply, even cross-origin.
-    assert.notEqual(await post({ origin: 'https://evil.example' }), 403);
+    // No session cookie -> blocked just the same: the browser leaves it out of a
+    // cross-site form, which could still sign the visitor in or out.
+    assert.equal(await post({ origin: 'https://evil.example' }), 403);
+    assert.equal(await post({ origin: 'null' }), 403);
+    // Not a browser (scripts, webhooks) -> no Origin header, passes.
+    assert.notEqual(await post({}), 403);
   });
 });
 

@@ -10,13 +10,20 @@
 //
 // Hotelbeds APItude is a two-step flow: you first check a cached rate
 // (CheckRate) to obtain a fresh `rateKey`, then confirm the booking by POSTing
-// to the Booking endpoint with that rateKey plus holder and pax details. Here
-// we assume the caller already holds a valid `rateKey` on the offer (or we
-// fall back to the offer id) and perform the confirming POST directly.
+// to the Booking endpoint with that rateKey plus holder and pax details. The
+// Hotelbeds search attaches `details.rateKey` only for rates that are bookable as
+// they are; an offer without one is refused, never booked by hotel code.
 //
 //   POST https://api.hotelbeds.com/hotel-api/1.0/bookings          (production)
 //   POST https://api.test.hotelbeds.com/hotel-api/1.0/bookings     (test)
-//   DELETE .../hotel-api/1.0/bookings/{reference}                  (cancel)
+//   DELETE .../hotel-api/1.0/bookings/{reference}?cancellationFlag=SIMULATION
+//          what cancelling would cost; changes nothing
+//   DELETE .../hotel-api/1.0/bookings/{reference}?cancellationFlag=CANCELLATION
+//   GET    .../hotel-api/1.0/bookings/{reference}                  (current state)
+//
+// A cancellation answers with the fee (hotel.cancellationAmount), not the refund.
+// Their reference pages were not readable when this was written, so check both
+// calls in the test environment before going live.
 //
 // --- X-Signature scheme -----------------------------------------------------
 //
@@ -31,11 +38,24 @@
 // injected `now` clock.
 
 import { createHash } from 'node:crypto';
+import { confirmCancellation } from './cancellation.js';
 
 const PROD_BASE = 'https://api.hotelbeds.com/hotel-api/1.0';
 const TEST_BASE = 'https://api.test.hotelbeds.com/hotel-api/1.0';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const SANDBOX_REF = 'hotelbeds_sandbox_';
+const NO_REFUND = { amount: null, currency: null };
+
+// What is left of the booked price after the cancellation fee. Unknown, and never
+// guessed, when the answer has no fee or it is in another currency.
+function refundOf(booking, bookedPrice) {
+  const fee = booking?.hotel?.cancellationAmount;
+  const amount = Number(bookedPrice?.total) - Number(fee);
+  if (fee == null || !Number.isFinite(amount) || (booking.currency && booking.currency !== bookedPrice.currency)) return NO_REFUND;
+  return { amount: Math.max(0, Math.round(amount * 100) / 100), currency: bookedPrice.currency };
+}
 
 function clientError(message, statusCode = 400) {
   const err = new Error(message);
@@ -67,6 +87,11 @@ export function createBedbankAdapter({
     };
   }
 
+  function canBook(offer) {
+    const rateKey = offer?.details?.rateKey;
+    return typeof rateKey === 'string' && rateKey !== '';
+  }
+
   async function book({ offer, passengers, contact } = {}) {
     if (!offer || typeof offer !== 'object' || typeof offer.id !== 'string' ||
         !offer.price || typeof offer.price !== 'object') {
@@ -90,7 +115,7 @@ export function createBedbankAdapter({
         .slice(0, 8)
         .toUpperCase();
       return {
-        providerRef: `hotelbeds_sandbox_${offer.id}`,
+        providerRef: `${SANDBOX_REF}${offer.id}`,
         confirmation,
         status: 'confirmed',
         bookedPrice: { total: offer.price.total, currency: offer.price.currency },
@@ -98,10 +123,11 @@ export function createBedbankAdapter({
       };
     }
 
+    if (!canBook(offer)) throw clientError('This hotel rate cannot be booked here. Please book it on the provider site.');
     const body = {
       holder: { name: lead.givenName, surname: lead.familyName },
       rooms: [{
-        rateKey: offer.details?.rateKey ?? offer.id,
+        rateKey: offer.details.rateKey,
         paxes: [{ roomId: 1, type: 'AD', name: lead.givenName, surname: lead.familyName }]
       }],
       clientReference: 'THE-TRAVEL-CLUB'
@@ -123,6 +149,8 @@ export function createBedbankAdapter({
 
     const booking = response?.booking ?? {};
     const reference = booking.reference;
+    // Without a reference there is nothing to show, cancel, or look up.
+    if (!reference) throw clientError('The hotel did not confirm this booking. Please check before trying again.', 502);
     const bookedPrice = booking.totalNet != null
       ? { total: booking.totalNet, currency: booking.currency ?? offer.price.currency }
       : { total: offer.price.total, currency: offer.price.currency };
@@ -136,45 +164,51 @@ export function createBedbankAdapter({
     };
   }
 
-  async function cancel({ providerRef } = {}) {
+  // True for a booking the sandbox made up. A real one is never "cancelled" here
+  // while Hotelbeds is not connected.
+  function isSimulated(providerRef) {
     if (typeof providerRef !== 'string' || providerRef.trim() === '') {
       throw clientError('A booking reference is required to cancel');
     }
+    if (providerRef.startsWith(SANDBOX_REF)) return true;
+    if (!live) throw Object.assign(clientError('This booking cannot be cancelled right now because the hotel connection is off. It is still active.', 502), { refused: true });
+    return false;
+  }
 
-    if (!live) {
-      return {
-        status: 'cancelled',
-        refund: { amount: null, currency: null },
-        live: false
-      };
-    }
+  const bookingUrl = (providerRef) => `${baseUrl}/bookings/${encodeURIComponent(providerRef)}`;
 
-    let response;
+  // Ask what cancelling would refund. This changes nothing.
+  async function quoteCancel({ providerRef, bookedPrice } = {}) {
+    if (isSimulated(providerRef)) return { quoteId: null, refund: NO_REFUND, expiresAt: null };
     try {
-      response = await fetchJson(`${baseUrl}/bookings/${providerRef}`, {
-        method: 'DELETE',
-        headers: authHeaders()
-      });
+      const response = await fetchJson(`${bookingUrl(providerRef)}?cancellationFlag=SIMULATION`, { method: 'DELETE', headers: authHeaders() });
+      return { quoteId: null, refund: refundOf(response?.booking, bookedPrice), expiresAt: null };
     } catch (err) {
-      throw Object.assign(
-        clientError('The booking could not be cancelled right now. Please try again.', 502),
-        { cause: err }
-      );
+      throw Object.assign(clientError('The refund could not be looked up right now. Your booking is still active. Please try again.', 502), { cause: err });
     }
+  }
 
-    const booking = response?.booking ?? {};
-    const refund = booking.totalNet != null
-      ? { amount: booking.totalNet, currency: booking.currency ?? null }
-      : { amount: null, currency: null };
-
-    return { status: 'cancelled', refund, live: true };
+  async function confirmCancel({ providerRef, bookedPrice } = {}) {
+    if (isSimulated(providerRef)) return { status: 'cancelled', refund: NO_REFUND };
+    const { booking } = await confirmCancellation({
+      confirm: () => fetchJson(`${bookingUrl(providerRef)}?cancellationFlag=CANCELLATION`, { method: 'DELETE', headers: authHeaders() }),
+      lookup: () => fetchJson(bookingUrl(providerRef), { headers: authHeaders() }),
+      done: (response) => response?.booking?.status === 'CANCELLED'
+    });
+    return { status: 'cancelled', refund: refundOf(booking, bookedPrice) };
   }
 
   return {
     name: 'bedbank',
     supports: 'hotels',
     live,
+    env,
+    // Not yet: no customer payment is taken, and only the lead guest is sent. The
+    // full list is in docs/going-live.md.
+    productionReady: false,
+    canBook,
     book,
-    cancel
+    quoteCancel,
+    confirmCancel
   };
 }
